@@ -3,23 +3,44 @@
     data-translate-category="#translate_category#" data-category="#category#" data-tags="#tags#"
     style="width: #width#;height: #height#;#style#">
 
-    <div class="gardien-container-#uid#" id="idResume#uid#">
+    <div class="gardien-container-#uid# gardien-state-idle-#uid#" id="idResume#uid#">
         <div class="gardien-header-#uid#">
-            <a href="#eqLink#" class="gardien-title-#uid# cursor" id="idNomObjet#uid#">#name_display#</a>
+            <span id="idStatusIcon#uid#" class="gardien-status-icon-#uid#">
+                <i class="fas fa-shield-alt"></i>
+            </span>
+            <a href="#eqLink#" class="gardien-title-#uid# cursor" id="idNomObjet#uid#" title="#name_display#">#name_display#</a>
             <span id="idRafraichir#uid#" class="cmd refresh cursor gardien-refresh-#uid#" data-cmd_id="#idRefresh#" title="{{Rafraîchir}}">
                 <i class="fas fa-sync"></i>
             </span>
         </div>
 
+        <div class="gardien-health-#uid#" id="idHealthBar#uid#">
+            <div class="gardien-health-fill-#uid#" id="idHealthFill#uid#"></div>
+        </div>
+
         <div class="gardien-body-#uid#">
             <div class="gardien-row-#uid#">
                 <span class="gardien-label-#uid#">{{Nombre de contrôles}}</span>
-                <span class="gardien-value-#uid#" id="idNombreControles#uid#"></span>
+                <span class="gardien-badge-#uid# gardien-badge-neutral-#uid# #historyControls#" id="idNombreControles#uid#" data-cmd_id="#idnControls#"></span>
             </div>
             <div class="gardien-row-#uid#">
                 <span class="gardien-label-#uid#">{{Nombre d'erreurs}}</span>
-                <span class="gardien-value-#uid#" id="idNombreErreurs#uid#"></span>
+                <span class="gardien-badge-#uid# gardien-badge-ok-#uid# #historyErrors#" id="idNombreErreurs#uid#" data-cmd_id="#idnErrors#"></span>
             </div>
+
+            <div class="gardien-errors-section-#uid#" id="idErrorsSection#uid#" style="display: none;">
+                <div class="gardien-errors-toggle-#uid# cursor" id="idErrorsToggle#uid#">
+                    <i class="fas fa-chevron-down" id="idErrorsChevron#uid#"></i>
+                    <span>{{Détail des erreurs}}</span>
+                </div>
+                <ul class="gardien-errors-list-#uid#" id="idErrorsList#uid#"></ul>
+            </div>
+        </div>
+
+        <div class="gardien-footer-#uid#" id="idFooter#uid#">
+            <i class="far fa-clock"></i>
+            <span>{{Dernier contrôle}} :</span>
+            <span id="idLastCheck#uid#">--</span>
         </div>
     </div>
 
@@ -31,11 +52,26 @@
             padding: 8px;
             display: flex;
             flex-direction: column;
-            gap: 8px;
+            gap: 6px;
             background-color: #ffffff !important;
-            border: 1px solid #808080;
+            border: 1px solid #dcdcdc;
+            border-left: 4px solid #95a5a6;
             border-radius: 8px;
-            color: #000000;
+            color: #2c3e50;
+            overflow: hidden;
+            transition: border-left-color 0.2s ease;
+        }
+
+        .gardien-container-#uid#.gardien-state-ok-#uid# {
+            border-left-color: #27ae60;
+        }
+
+        .gardien-container-#uid#.gardien-state-ko-#uid# {
+            border-left-color: #e74c3c;
+        }
+
+        .gardien-container-#uid#.gardien-state-idle-#uid# {
+            border-left-color: #95a5a6;
         }
 
         .gardien-header-#uid# {
@@ -43,17 +79,39 @@
             display: flex;
             align-items: center;
             justify-content: center;
+            flex-shrink: 0;
             min-height: 32px;
             padding: 4px 28px;
-            border: 1px solid #808080;
+            background-color: #f7f8fa;
+            border: 1px solid #e4e7eb;
             border-radius: 6px;
+        }
+
+        .gardien-status-icon-#uid# {
+            position: absolute;
+            left: 8px;
+            top: 50%;
+            transform: translateY(-50%);
+            font-size: 14px;
+            color: #95a5a6;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .gardien-state-ok-#uid# .gardien-status-icon-#uid# {
+            color: #27ae60;
+        }
+
+        .gardien-state-ko-#uid# .gardien-status-icon-#uid# {
+            color: #e74c3c;
         }
 
         .gardien-title-#uid# {
             text-align: center;
             font-size: 14px;
             font-weight: 600;
-            color: #808080 !important;
+            color: #2c3e50 !important;
             text-decoration: none;
             overflow: hidden;
             text-overflow: ellipsis;
@@ -62,86 +120,382 @@
 
         .gardien-refresh-#uid# {
             position: absolute;
-            right: 8px;
+            right: 6px;
             top: 50%;
             transform: translateY(-50%);
-            color: #808080;
-            opacity: 0.75;
-            transition: opacity 0.2s ease, color 0.2s ease;
+            width: 22px;
+            height: 22px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #7f8c8d;
+            border-radius: 4px;
+            transition: color 0.2s ease, background-color 0.2s ease;
         }
 
         .gardien-refresh-#uid#:hover {
-            opacity: 1;
             color: #e67e22;
+            background-color: #eef0f2;
+        }
+
+        .gardien-refresh-#uid#.gardien-refreshing-#uid# {
+            opacity: 0.6;
+            pointer-events: none;
+        }
+
+        .gardien-health-#uid# {
+            width: 100%;
+            height: 4px;
+            flex-shrink: 0;
+            background-color: #ecf0f1;
+            border-radius: 2px;
+            overflow: hidden;
+        }
+
+        .gardien-health-#uid#.gardien-health-active-#uid# {
+            background-color: #e74c3c;
+        }
+
+        .gardien-health-fill-#uid# {
+            height: 100%;
+            width: 0%;
+            background-color: #27ae60;
+            transition: width 0.3s ease;
         }
 
         .gardien-body-#uid# {
+            flex: 1;
+            min-height: 0;
+            overflow-y: auto;
             display: flex;
             flex-direction: column;
             gap: 6px;
-            padding: 4px 10px;
+            padding: 2px 4px;
         }
 
         .gardien-row-#uid# {
             display: flex;
             justify-content: space-between;
             align-items: center;
-            font-size: 14px;
+            font-size: 13px;
+            gap: 8px;
         }
 
         .gardien-label-#uid# {
-            color: #808080;
+            color: #5c6773;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
         }
 
-        .gardien-value-#uid# {
+        .gardien-badge-#uid# {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-width: 28px;
+            padding: 2px 8px;
+            border-radius: 10px;
+            font-size: 12px;
+            font-weight: 700;
+            line-height: 1.3;
+            flex-shrink: 0;
+        }
+
+        .gardien-badge-neutral-#uid# {
+            background-color: #eef2f5;
+            color: #2c3e50;
+        }
+
+        .gardien-badge-ok-#uid# {
+            background-color: #eafaf1;
+            color: #1e8449;
+        }
+
+        .gardien-badge-ko-#uid# {
+            background-color: #fdedec;
+            color: #c0392b;
+        }
+
+        .gardien-errors-section-#uid# {
+            margin-top: 2px;
+            padding-top: 6px;
+            border-top: 1px dashed #f0d0cd;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+
+        .gardien-errors-toggle-#uid# {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 12px;
             font-weight: 600;
-            color: #000000;
+            color: #c0392b;
+            user-select: none;
         }
 
-        .gardien-value-#uid#.gardien-has-error {
-            color: #e74c3c;
+        .gardien-errors-list-#uid# {
+            margin: 0;
+            padding: 0 0 0 14px;
+            list-style: disc;
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+        }
+
+        .gardien-errors-list-#uid# li {
+            font-size: 11px;
+            line-height: 1.35;
+            color: #922b21;
+            word-break: break-word;
+            text-align: left;
+        }
+
+        .gardien-footer-#uid# {
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            gap: 4px;
+            padding-top: 4px;
+            border-top: 1px solid #eef0f2;
+            font-size: 11px;
+            color: #7f8c8d;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
     </style>
 
     <script type="text/javascript">
         (function () {
-            const refreshId = '#idRefresh#';
+            const containerEl = document.getElementById('idResume#uid#');
+            const statusIconEl = document.getElementById('idStatusIcon#uid#');
+            const healthBarEl = document.getElementById('idHealthBar#uid#');
+            const healthFillEl = document.getElementById('idHealthFill#uid#');
+            const controlsEl = document.getElementById('idNombreControles#uid#');
+            const errorsEl = document.getElementById('idNombreErreurs#uid#');
+            const errorsSectionEl = document.getElementById('idErrorsSection#uid#');
+            const errorsToggleEl = document.getElementById('idErrorsToggle#uid#');
+            const errorsChevronEl = document.getElementById('idErrorsChevron#uid#');
+            const errorsListEl = document.getElementById('idErrorsList#uid#');
+            const lastCheckEl = document.getElementById('idLastCheck#uid#');
+            const footerEl = document.getElementById('idFooter#uid#');
             const refreshEl = document.getElementById('idRafraichir#uid#');
-            if (refreshEl && refreshId !== '') {
-                refreshEl.addEventListener('click', function () {
-                    jeedom.cmd.execute({ id: refreshId });
-                });
+
+            let currentControls = 0;
+            let currentErrors = 0;
+            let isRefreshing = false;
+            let isErrorsCollapsed = false;
+
+            function formatCollectDate(dateStr) {
+                if (!dateStr || typeof dateStr !== 'string') {
+                    return '--';
+                }
+                const parts = dateStr.trim().split(' ');
+                if (parts.length < 2) {
+                    return dateStr;
+                }
+                const dateParts = parts[0].split('-');
+                const timeStr = parts[1];
+                if (dateParts.length !== 3) {
+                    return dateStr;
+                }
+                const now = new Date();
+                const isToday =
+                    now.getFullYear() === Number(dateParts[0]) &&
+                    (now.getMonth() + 1) === Number(dateParts[1]) &&
+                    now.getDate() === Number(dateParts[2]);
+
+                if (isToday) {
+                    return timeStr;
+                }
+                return dateParts[2] + '/' + dateParts[1] + ' ' + timeStr.slice(0, 5);
             }
 
-            function updateErrors(_options) {
-                const el = document.getElementById('idNombreErreurs#uid#');
-                if (el) {
-                    const val = _options.display_value;
-                    el.textContent = val;
-                    if (Number(val) > 0) {
-                        el.classList.add('gardien-has-error');
+            function updateLastCheck(dateStr) {
+                if (!lastCheckEl || !dateStr) {
+                    return;
+                }
+                lastCheckEl.textContent = formatCollectDate(dateStr);
+                if (footerEl) {
+                    footerEl.setAttribute('title', dateStr);
+                }
+            }
+
+            function updateVisualState() {
+                if (!containerEl) {
+                    return;
+                }
+                containerEl.classList.remove(
+                    'gardien-state-ok-#uid#',
+                    'gardien-state-ko-#uid#',
+                    'gardien-state-idle-#uid#'
+                );
+
+                if (currentErrors > 0) {
+                    containerEl.classList.add('gardien-state-ko-#uid#');
+                    if (statusIconEl) {
+                        statusIconEl.innerHTML = '<i class="fas fa-exclamation-triangle"></i>';
+                    }
+                } else if (currentControls > 0) {
+                    containerEl.classList.add('gardien-state-ok-#uid#');
+                    if (statusIconEl) {
+                        statusIconEl.innerHTML = '<i class="fas fa-check-circle"></i>';
+                    }
+                } else {
+                    containerEl.classList.add('gardien-state-idle-#uid#');
+                    if (statusIconEl) {
+                        statusIconEl.innerHTML = '<i class="fas fa-shield-alt"></i>';
+                    }
+                }
+
+                if (healthBarEl && healthFillEl) {
+                    if (currentControls > 0) {
+                        healthBarEl.classList.add('gardien-health-active-#uid#');
+                        const okCount = Math.max(0, currentControls - currentErrors);
+                        const okRatio = Math.max(0, Math.min(100, (okCount / currentControls) * 100));
+                        healthFillEl.style.width = okRatio + '%';
                     } else {
-                        el.classList.remove('gardien-has-error');
+                        healthBarEl.classList.remove('gardien-health-active-#uid#');
+                        healthFillEl.style.width = '0%';
                     }
                 }
             }
 
-            function updateControls(_options) {
-                const el = document.getElementById('idNombreControles#uid#');
-                if (el) {
-                    el.textContent = _options.display_value;
+            function updateErrors(_options) {
+                if (!errorsEl) {
+                    return;
                 }
+                const val = _options.display_value;
+                currentErrors = Number(val) || 0;
+                errorsEl.textContent = val;
+
+                if (currentErrors > 0) {
+                    errorsEl.classList.remove('gardien-badge-ok-#uid#');
+                    errorsEl.classList.add('gardien-badge-ko-#uid#');
+                } else {
+                    errorsEl.classList.remove('gardien-badge-ko-#uid#');
+                    errorsEl.classList.add('gardien-badge-ok-#uid#');
+                }
+
+                if (_options.collectDate) {
+                    updateLastCheck(_options.collectDate);
+                }
+                updateVisualState();
             }
+
+            function updateControls(_options) {
+                if (!controlsEl) {
+                    return;
+                }
+                const val = _options.display_value;
+                currentControls = Number(val) || 0;
+                controlsEl.textContent = val;
+
+                if (_options.collectDate) {
+                    updateLastCheck(_options.collectDate);
+                }
+                updateVisualState();
+            }
+
+            function updateErrorsList(_options) {
+                if (!errorsSectionEl || !errorsListEl) {
+                    return;
+                }
+                const raw = String(_options.display_value || '');
+                const items = raw
+                    .split(/\r?\n|<br\s*\/?>/i)
+                    .map(function (line) { return line.trim(); })
+                    .filter(function (line) { return line !== ''; });
+
+                errorsListEl.innerHTML = '';
+                if (items.length === 0) {
+                    errorsSectionEl.style.display = 'none';
+                    return;
+                }
+
+                items.forEach(function (item) {
+                    const li = document.createElement('li');
+                    li.textContent = item;
+                    errorsListEl.appendChild(li);
+                });
+
+                errorsSectionEl.style.display = 'flex';
+                errorsListEl.style.display = isErrorsCollapsed ? 'none' : 'flex';
+            }
+
+            if (errorsToggleEl && errorsListEl && errorsChevronEl) {
+                errorsToggleEl.addEventListener('click', function () {
+                    isErrorsCollapsed = !isErrorsCollapsed;
+                    errorsListEl.style.display = isErrorsCollapsed ? 'none' : 'flex';
+                    errorsChevronEl.className = isErrorsCollapsed ? 'fas fa-chevron-right' : 'fas fa-chevron-down';
+                });
+            }
+
+            const refreshId = '#idRefresh#';
+            if (refreshEl && refreshId !== '') {
+                refreshEl.addEventListener('click', function () {
+                    if (isRefreshing) {
+                        return;
+                    }
+                    isRefreshing = true;
+                    const icon = refreshEl.querySelector('i');
+                    refreshEl.classList.add('gardien-refreshing-#uid#');
+                    if (icon) {
+                        icon.classList.add('fa-spin');
+                    }
+
+                    const startedAt = Date.now();
+                    let finished = false;
+                    function stopSpin() {
+                        if (finished) {
+                            return;
+                        }
+                        finished = true;
+                        const elapsed = Date.now() - startedAt;
+                        const remaining = Math.max(0, 400 - elapsed);
+                        setTimeout(function () {
+                            refreshEl.classList.remove('gardien-refreshing-#uid#');
+                            if (icon) {
+                                icon.classList.remove('fa-spin');
+                            }
+                            isRefreshing = false;
+                        }, remaining);
+                    }
+
+                    const safetyTimer = setTimeout(stopSpin, 10000);
+                    jeedom.cmd.execute({
+                        id: refreshId,
+                        success: function () {
+                            clearTimeout(safetyTimer);
+                            stopSpin();
+                        },
+                        error: function () {
+                            clearTimeout(safetyTimer);
+                            stopSpin();
+                        }
+                    });
+                });
+            }
+
+            if ('#idnControls#' !== '') {
+                jeedom.cmd.addUpdateFunction('#idnControls#', updateControls);
+            }
+            updateControls({ display_value: '#nControls#' });
 
             if ('#idnErrors#' !== '') {
                 jeedom.cmd.addUpdateFunction('#idnErrors#', updateErrors);
             }
             updateErrors({ display_value: '#nErrors#' });
 
-            if ('#idnControls#' !== '') {
-                jeedom.cmd.addUpdateFunction('#idnControls#', updateControls);
+            if ('#idErrorsList#' !== '') {
+                jeedom.cmd.addUpdateFunction('#idErrorsList#', updateErrorsList);
             }
-            updateControls({ display_value: '#nControls#' });
+            updateErrorsList({ display_value: #errorsListJson# });
+
+            updateLastCheck(#lastCheckJson#);
         })();
     </script>
 </div>

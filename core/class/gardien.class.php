@@ -41,6 +41,117 @@ class gardien extends eqLogic
         }
     }
 
+    // Crée les commandes système si elles n'existent pas encore
+    //
+    private function ensureCommands()
+    {
+        $refresh = $this->getCmd(null, 'refresh');
+        if (!is_object($refresh)) {
+            $refresh = new gardienCmd();
+            $refresh->setName(__('Rafraichir', __FILE__));
+            $refresh->setEqLogic_id($this->getId());
+            $refresh->setLogicalId('refresh');
+            $refresh->setType('action');
+            $refresh->setSubType('other');
+            $refresh->save();
+        }
+
+        $nControles = $this->getCmd(null, 'nControls');
+        if (!is_object($nControles)) {
+            $nControles = new gardienCmd();
+            $nControles->setName(__('Controles', __FILE__));
+            $nControles->setIsVisible(1);
+            $nControles->setIsHistorized(0);
+            $nControles->setEqLogic_id($this->getId());
+            $nControles->setType('info');
+            $nControles->setSubType('numeric');
+            $nControles->setLogicalId('nControls');
+            $nControles->save();
+        }
+
+        $nErreurs = $this->getCmd(null, 'nErrors');
+        if (!is_object($nErreurs)) {
+            $nErreurs = new gardienCmd();
+            $nErreurs->setName(__('Erreurs', __FILE__));
+            $nErreurs->setIsVisible(1);
+            $nErreurs->setIsHistorized(0);
+            $nErreurs->setEqLogic_id($this->getId());
+            $nErreurs->setType('info');
+            $nErreurs->setSubType('numeric');
+            $nErreurs->setLogicalId('nErrors');
+            $nErreurs->save();
+        }
+
+        $errorsList = $this->getCmd(null, 'errorsList');
+        if (!is_object($errorsList)) {
+            $errorsList = new gardienCmd();
+            $errorsList->setName(__('Liste erreurs', __FILE__));
+            $errorsList->setIsVisible(0);
+            $errorsList->setIsHistorized(0);
+            $errorsList->setEqLogic_id($this->getId());
+            $errorsList->setType('info');
+            $errorsList->setSubType('string');
+            $errorsList->setLogicalId('errorsList');
+            $errorsList->save();
+        }
+    }
+
+    // Formate une entrée pour la liste des éléments en erreur
+    //
+    private function formatKoEntry($humanTarget, $calcul, $isDuration = false)
+    {
+        $label = str_replace('#', '', (string)$humanTarget);
+        if ($calcul === '' || $calcul === null) {
+            return $label;
+        }
+        $suffix = ($isDuration && is_numeric($calcul)) ? ' s' : '';
+        return $label . ' (' . $calcul . $suffix . ')';
+    }
+
+    // Construit la liste des éléments en erreur depuis la configuration mémorisée (fallback)
+    //
+    private function getKoListFromConfig()
+    {
+        $koItems = array();
+
+        $equipements = $this->getConfiguration('equipements');
+        if (is_array($equipements)) {
+            foreach ($equipements as $item) {
+                $options = (isset($item['options']) && is_array($item['options'])) ? $item['options'] : array();
+                if (($options['state'] ?? '') !== 'KO') {
+                    continue;
+                }
+                $rawEqLogic = $item['eqLogic'] ?? '';
+                if ($rawEqLogic === '') {
+                    continue;
+                }
+                $eqLogic = eqLogic::byId(str_replace(array('eqLogic', '#'), '', $rawEqLogic));
+                $label = is_object($eqLogic) ? $eqLogic->getHumanName() : $rawEqLogic;
+                $koItems[] = $this->formatKoEntry($label, $options['calcul'] ?? '', true);
+            }
+        }
+
+        $commandes = $this->getConfiguration('commandes');
+        if (is_array($commandes)) {
+            foreach ($commandes as $item) {
+                $options = (isset($item['options']) && is_array($item['options'])) ? $item['options'] : array();
+                if (($options['state'] ?? '') !== 'KO') {
+                    continue;
+                }
+                $rawCmd = $item['cmd'] ?? '';
+                if ($rawCmd === '') {
+                    continue;
+                }
+                $cmd = cmd::byId(str_replace('#', '', $rawCmd));
+                $label = is_object($cmd) ? $cmd->getHumanName() : $rawCmd;
+                $isCollectDate = !empty($options['collectdate']) && $options['collectdate'] == 1;
+                $koItems[] = $this->formatKoEntry($label, $options['calcul'] ?? '', $isCollectDate);
+            }
+        }
+
+        return implode("\n", $koItems);
+    }
+
     // Évalue une condition sur une valeur déjà calculée
     //
     private function evaluateCondition($value, $condition, $humanTarget, $isString = false)
@@ -96,6 +207,7 @@ class gardien extends eqLogic
         $bSave = false;
         $nErreurs = 0;
         $nControles = 0;
+        $koItems = array();
 
         // Equipements
         //
@@ -143,6 +255,10 @@ class gardien extends eqLogic
                     if ($state === 'KO') {
                         $nErreurs++;
                     }
+                }
+
+                if ($state === 'KO') {
+                    $koItems[] = $this->formatKoEntry($humanEqLogic, $calcul, true);
                 }
 
                 $equipements[$i]['options'] = $options;
@@ -215,6 +331,10 @@ class gardien extends eqLogic
                     }
                 }
 
+                if ($state === 'KO') {
+                    $koItems[] = $this->formatKoEntry($humanCmd, $calcul, $isCollectDate);
+                }
+
                 $commandes[$i]['options'] = $options;
                 $this->applyControlResult($commandes[$i]['options'], $state, $calcul, $humanCmd, $bSave);
             }
@@ -225,8 +345,13 @@ class gardien extends eqLogic
             $this->save(true);
         }
 
+        if (!is_object($this->getCmd(null, 'errorsList'))) {
+            $this->ensureCommands();
+        }
+
         $this->checkAndUpdateCmd('nErrors', $nErreurs);
         $this->checkAndUpdateCmd('nControls', $nControles);
+        $this->checkAndUpdateCmd('errorsList', implode("\n", $koItems));
     }
 
     // Exécution factorisée des actions configurées (KO ou OK)
@@ -296,42 +421,7 @@ class gardien extends eqLogic
     //
     public function postSave()
     {
-        $refresh = $this->getCmd(null, 'refresh');
-        if (!is_object($refresh)) {
-            $refresh = new gardienCmd();
-            $refresh->setName(__('Rafraichir', __FILE__));
-            $refresh->setEqLogic_id($this->getId());
-            $refresh->setLogicalId('refresh');
-            $refresh->setType('action');
-            $refresh->setSubType('other');
-            $refresh->save();
-        }
-
-        $nControles = $this->getCmd(null, 'nControls');
-        if (!is_object($nControles)) {
-            $nControles = new gardienCmd();
-            $nControles->setName(__('Controles', __FILE__));
-            $nControles->setIsVisible(1);
-            $nControles->setIsHistorized(0);
-            $nControles->setEqLogic_id($this->getId());
-            $nControles->setType('info');
-            $nControles->setSubType('numeric');
-            $nControles->setLogicalId('nControls');
-            $nControles->save();
-        }
-
-        $nErreurs = $this->getCmd(null, 'nErrors');
-        if (!is_object($nErreurs)) {
-            $nErreurs = new gardienCmd();
-            $nErreurs->setName(__('Erreurs', __FILE__));
-            $nErreurs->setIsVisible(1);
-            $nErreurs->setIsHistorized(0);
-            $nErreurs->setEqLogic_id($this->getId());
-            $nErreurs->setType('info');
-            $nErreurs->setSubType('numeric');
-            $nErreurs->setLogicalId('nErrors');
-            $nErreurs->save();
-        }
+        $this->ensureCommands();
     }
 
     // Permet de modifier l'affichage du widget (template dashboard unique avec traduction)
@@ -352,14 +442,19 @@ class gardien extends eqLogic
         $refreshCmd = $this->getCmd(null, 'refresh');
         $replace['#idRefresh#'] = is_object($refreshCmd) ? $refreshCmd->getId() : '';
 
+        $lastCheck = '';
+
         $errorsCmd = $this->getCmd(null, 'nErrors');
         if (is_object($errorsCmd)) {
             $valErrors = $errorsCmd->execCmd();
             $replace['#nErrors#'] = ($valErrors === '' || $valErrors === null) ? 0 : $valErrors;
             $replace['#idnErrors#'] = $errorsCmd->getId();
+            $replace['#historyErrors#'] = $errorsCmd->getIsHistorized() ? 'history cursor' : '';
+            $lastCheck = (string)$errorsCmd->getCollectDate();
         } else {
             $replace['#nErrors#'] = 0;
             $replace['#idnErrors#'] = '';
+            $replace['#historyErrors#'] = '';
         }
 
         $controlsCmd = $this->getCmd(null, 'nControls');
@@ -367,10 +462,31 @@ class gardien extends eqLogic
             $valControls = $controlsCmd->execCmd();
             $replace['#nControls#'] = ($valControls === '' || $valControls === null) ? 0 : $valControls;
             $replace['#idnControls#'] = $controlsCmd->getId();
+            $replace['#historyControls#'] = $controlsCmd->getIsHistorized() ? 'history cursor' : '';
+            if ($lastCheck === '') {
+                $lastCheck = (string)$controlsCmd->getCollectDate();
+            }
         } else {
             $replace['#nControls#'] = 0;
             $replace['#idnControls#'] = '';
+            $replace['#historyControls#'] = '';
         }
+
+        $errorsListCmd = $this->getCmd(null, 'errorsList');
+        if (is_object($errorsListCmd)) {
+            $valErrorsList = $errorsListCmd->execCmd();
+            if (($valErrorsList === '' || $valErrorsList === null) && (int)$replace['#nErrors#'] > 0) {
+                $valErrorsList = $this->getKoListFromConfig();
+            }
+            $replace['#idErrorsList#'] = $errorsListCmd->getId();
+        } else {
+            $valErrorsList = $this->getKoListFromConfig();
+            $replace['#idErrorsList#'] = '';
+        }
+
+        $jsonFlags = JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_INVALID_UTF8_SUBSTITUTE;
+        $replace['#errorsListJson#'] = json_encode((string)$valErrorsList, $jsonFlags) ?: '""';
+        $replace['#lastCheckJson#'] = json_encode($lastCheck, $jsonFlags) ?: '""';
 
         $template = translate::exec(
             getTemplate('core', 'dashboard', 'gardien_display', 'gardien'),
