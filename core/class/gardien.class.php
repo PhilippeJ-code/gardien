@@ -51,20 +51,42 @@ class gardien extends eqLogic
             $valueExpr = (string)$value;
         }
 
-        $expression = $valueExpr . ' ' . $condition;
+        // Résout uniquement les tags Jeedom présents dans la condition utilisateur, pas dans la valeur mesurée
+        //
         $scenario = null;
-        $result = evaluate(scenarioExpression::setTags(jeedom::fromHumanReadable($expression), $scenario, true));
+        $resolvedCondition = scenarioExpression::setTags(jeedom::fromHumanReadable($condition), $scenario, true);
+        $expression = $valueExpr . ' ' . $resolvedCondition;
+        $result = evaluate($expression);
 
         if (!is_bool($result)) {
             log::add(
                 'gardien',
                 'error',
-                $this->getHumanName() . ' : Condition invalide pour ' . $humanTarget . ' (' . $condition . ') - résultat non booléen : ' . var_export($result, true)
+                $this->getHumanName() . __(' : Condition invalide pour ', __FILE__) . $humanTarget . ' (' . $condition . ')' . __(' - résultat non booléen : ', __FILE__) . var_export($result, true)
             );
             return false;
         }
 
         return $result;
+    }
+
+    // Met à jour le statut/calcul d'un contrôle et déclenche les actions lors d'un changement d'état
+    //
+    private function applyControlResult(array &$itemOptions, $state, $calcul, $humanTarget, &$bSave)
+    {
+        $oldState = $itemOptions['state'] ?? 'Inconnu';
+        $oldReturn = $itemOptions['calcul'] ?? '';
+        $itemOptions['calcul'] = $calcul;
+
+        if ($oldState !== $state) {
+            if ($state === 'KO') {
+                $this->actionsKO($humanTarget, $calcul);
+            } elseif ($oldState === 'KO') {
+                $this->actionsOk($humanTarget, $oldReturn);
+            }
+            $itemOptions['state'] = $state;
+            $bSave = true;
+        }
     }
 
     // Fonction de gardiennage
@@ -86,16 +108,21 @@ class gardien extends eqLogic
                 }
                 $eqLogic = eqLogic::byId(str_replace(array('eqLogic', '#'), '', $rawEqLogic));
                 if (!is_object($eqLogic)) {
-                    log::add('gardien', 'info', 'Equipement ' . $rawEqLogic . ' inconnu');
+                    log::add('gardien', 'info', __('Equipement ', __FILE__) . $rawEqLogic . __(' inconnu', __FILE__));
+                    continue;
+                }
+
+                $humanEqLogic = $eqLogic->getHumanName();
+                if ($eqLogic->getIsEnable() == 0) {
+                    log::add('gardien', 'debug', $this->getHumanName() . __(' : Equipement désactivé ignoré : ', __FILE__) . $humanEqLogic);
                     continue;
                 }
 
                 $options = (isset($item['options']) && is_array($item['options'])) ? $item['options'] : array();
                 $condition = trim((string)($options['condition'] ?? ''));
-                $humanEqLogic = $eqLogic->getHumanName();
 
                 if ($condition === '') {
-                    log::add('gardien', 'warning', $this->getHumanName() . ' : Condition vide pour l\'équipement ' . $humanEqLogic);
+                    log::add('gardien', 'warning', $this->getHumanName() . __(' : Condition vide pour l\'équipement ', __FILE__) . $humanEqLogic);
                     continue;
                 }
 
@@ -105,7 +132,7 @@ class gardien extends eqLogic
                 $lastCommTs = ($lastComm !== '' && $lastComm !== null) ? strtotime($lastComm) : false;
 
                 if ($lastCommTs === false) {
-                    log::add('gardien', 'warning', $this->getHumanName() . ' : Aucune date de dernière communication pour ' . $humanEqLogic);
+                    log::add('gardien', 'warning', $this->getHumanName() . __(' : Aucune date de dernière communication pour ', __FILE__) . $humanEqLogic);
                     $calcul = 'N/A';
                     $state = 'KO';
                     $nErreurs++;
@@ -118,19 +145,8 @@ class gardien extends eqLogic
                     }
                 }
 
-                $oldState = $options['state'] ?? 'Inconnu';
-                $oldReturn = $options['calcul'] ?? '';
-                $equipements[$i]['options']['calcul'] = $calcul;
-
-                if ($oldState !== $state) {
-                    if ($state === 'KO') {
-                        $this->actionsKO($humanEqLogic, $calcul);
-                    } elseif ($oldState === 'KO') {
-                        $this->actionsOk($humanEqLogic, $oldReturn);
-                    }
-                    $equipements[$i]['options']['state'] = $state;
-                    $bSave = true;
-                }
+                $equipements[$i]['options'] = $options;
+                $this->applyControlResult($equipements[$i]['options'], $state, $calcul, $humanEqLogic, $bSave);
             }
             $this->setConfiguration('equipements', $equipements);
         }
@@ -146,16 +162,22 @@ class gardien extends eqLogic
                 }
                 $cmd = cmd::byId(str_replace('#', '', $rawCmd));
                 if (!is_object($cmd)) {
-                    log::add('gardien', 'info', 'Commande ' . $rawCmd . ' inconnue');
+                    log::add('gardien', 'info', __('Commande ', __FILE__) . $rawCmd . __(' inconnue', __FILE__));
+                    continue;
+                }
+
+                $humanCmd = $cmd->getHumanName();
+                $parentEqLogic = $cmd->getEqLogic();
+                if (is_object($parentEqLogic) && $parentEqLogic->getIsEnable() == 0) {
+                    log::add('gardien', 'debug', $this->getHumanName() . __(' : Commande d\'un équipement désactivé ignorée : ', __FILE__) . $humanCmd);
                     continue;
                 }
 
                 $options = (isset($item['options']) && is_array($item['options'])) ? $item['options'] : array();
                 $condition = trim((string)($options['condition'] ?? ''));
-                $humanCmd = $cmd->getHumanName();
 
                 if ($condition === '') {
-                    log::add('gardien', 'warning', $this->getHumanName() . ' : Condition vide pour la commande ' . $humanCmd);
+                    log::add('gardien', 'warning', $this->getHumanName() . __(' : Condition vide pour la commande ', __FILE__) . $humanCmd);
                     continue;
                 }
 
@@ -168,7 +190,7 @@ class gardien extends eqLogic
                     $collectTs = ($collectDate !== '' && $collectDate !== null) ? strtotime($collectDate) : false;
 
                     if ($collectTs === false) {
-                        log::add('gardien', 'warning', $this->getHumanName() . ' : Aucune date de collecte pour ' . $humanCmd);
+                        log::add('gardien', 'warning', $this->getHumanName() . __(' : Aucune date de collecte pour ', __FILE__) . $humanCmd);
                         $calcul = 'N/A';
                         $state = 'KO';
                         $nErreurs++;
@@ -193,19 +215,8 @@ class gardien extends eqLogic
                     }
                 }
 
-                $oldState = $options['state'] ?? 'Inconnu';
-                $oldReturn = $options['calcul'] ?? '';
-                $commandes[$i]['options']['calcul'] = $calcul;
-
-                if ($oldState !== $state) {
-                    if ($state === 'KO') {
-                        $this->actionsKO($humanCmd, $calcul);
-                    } elseif ($oldState === 'KO') {
-                        $this->actionsOk($humanCmd, $oldReturn);
-                    }
-                    $commandes[$i]['options']['state'] = $state;
-                    $bSave = true;
-                }
+                $commandes[$i]['options'] = $options;
+                $this->applyControlResult($commandes[$i]['options'], $state, $calcul, $humanCmd, $bSave);
             }
             $this->setConfiguration('commandes', $commandes);
         }
@@ -323,7 +334,7 @@ class gardien extends eqLogic
         }
     }
 
-    // Permet de modifier l'affichage du widget
+    // Permet de modifier l'affichage du widget (template dashboard unique avec traduction)
     //
     public function toHtml($_version = 'dashboard')
     {
@@ -337,7 +348,6 @@ class gardien extends eqLogic
         if (!is_array($replace)) {
             return $replace;
         }
-        $version = jeedom::versionAlias($_version);
 
         $refreshCmd = $this->getCmd(null, 'refresh');
         $replace['#idRefresh#'] = is_object($refreshCmd) ? $refreshCmd->getId() : '';
@@ -362,7 +372,12 @@ class gardien extends eqLogic
             $replace['#idnControls#'] = '';
         }
 
-        return $this->postToHtml($_version, template_replace($replace, getTemplate('core', $version, 'gardien_display', 'gardien')));
+        $template = translate::exec(
+            getTemplate('core', 'dashboard', 'gardien_display', 'gardien'),
+            'plugins/gardien/core/template/dashboard/gardien_display.html'
+        );
+
+        return $this->postToHtml($_version, template_replace($replace, $template));
     }
 }
 

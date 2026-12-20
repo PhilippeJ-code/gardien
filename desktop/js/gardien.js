@@ -14,6 +14,14 @@
  * along with Jeedom. If not, see <http://www.gnu.org/licenses/>.
  */
 
+// Signale à Jeedom que la configuration de l'équipement a été modifiée
+//
+function markGardienModified() {
+  if (typeof jeeFrontEnd !== 'undefined') {
+    jeeFrontEnd.modifyWithoutSave = true;
+  }
+}
+
 // Exécute les balises <script> injectées dynamiquement dans un conteneur sans fuite dans document.body
 //
 function executeEmbeddedScripts(container) {
@@ -56,7 +64,7 @@ function resetMonitoringRowState(row) {
   if (statusIcon) statusIcon.innerHTML = getStatusIconHtml('Inconnu');
 }
 
-// Délégation d'événements pour l'onglet Actions
+// Délégation d'événements pour les onglets Actions et Surveillance
 //
 (function initGardienEvents() {
   const actionsTab = document.getElementById('actionstab');
@@ -65,6 +73,7 @@ function resetMonitoringRowState(row) {
       const addBtn = event.target.closest('.addAction');
       if (addBtn) {
         addAction({}, addBtn.getAttribute('data-type'));
+        markGardienModified();
         return;
       }
 
@@ -72,7 +81,10 @@ function resetMonitoringRowState(row) {
       if (removeBtn) {
         const type = removeBtn.getAttribute('data-type');
         const row = removeBtn.closest('.' + type);
-        if (row) row.remove();
+        if (row) {
+          row.remove();
+          markGardienModified();
+        }
         return;
       }
 
@@ -85,6 +97,7 @@ function resetMonitoringRowState(row) {
 
         jeedom.cmd.getSelectModal({ cmd: { type: 'action' } }, function (result) {
           inputEl.value = result.human;
+          markGardienModified();
           jeedom.cmd.displayActionOption(inputEl.value, '', function (html) {
             const optionsContainer = row.querySelector('.actionOptions');
             if (optionsContainer) {
@@ -103,6 +116,7 @@ function resetMonitoringRowState(row) {
       const addEqBtn = event.target.closest('.addEquipment');
       if (addEqBtn) {
         addEquipment({}, addEqBtn.getAttribute('data-type'));
+        markGardienModified();
         return;
       }
 
@@ -110,7 +124,10 @@ function resetMonitoringRowState(row) {
       if (removeEqBtn) {
         const type = removeEqBtn.getAttribute('data-type');
         const row = removeEqBtn.closest('.' + type);
-        if (row) row.remove();
+        if (row) {
+          row.remove();
+          markGardienModified();
+        }
         return;
       }
 
@@ -125,6 +142,7 @@ function resetMonitoringRowState(row) {
           if (inputEl.value !== result.human) {
             inputEl.value = result.human;
             resetMonitoringRowState(row);
+            markGardienModified();
           }
         });
         return;
@@ -133,6 +151,7 @@ function resetMonitoringRowState(row) {
       const addCmdBtn = event.target.closest('.addCommand');
       if (addCmdBtn) {
         addInfo({}, addCmdBtn.getAttribute('data-type'));
+        markGardienModified();
         return;
       }
 
@@ -140,7 +159,10 @@ function resetMonitoringRowState(row) {
       if (removeInfoBtn) {
         const type = removeInfoBtn.getAttribute('data-type');
         const row = removeInfoBtn.closest('.' + type);
-        if (row) row.remove();
+        if (row) {
+          row.remove();
+          markGardienModified();
+        }
         return;
       }
 
@@ -155,8 +177,23 @@ function resetMonitoringRowState(row) {
           if (inputEl.value !== result.human) {
             inputEl.value = result.human;
             resetMonitoringRowState(row);
+            markGardienModified();
           }
         });
+      }
+    });
+
+    // Réinitialise l'état si l'utilisateur modifie directement le champ cible au clavier
+    //
+    surveillanceTab.addEventListener('change', function (event) {
+      const targetInput = event.target.closest('.expressionAttr[data-l1key="eqLogic"], .expressionAttr[data-l1key="cmd"]');
+      if (targetInput) {
+        const type = targetInput.getAttribute('data-type');
+        const row = type ? targetInput.closest('.' + type) : null;
+        if (row) {
+          resetMonitoringRowState(row);
+          markGardienModified();
+        }
       }
     });
   }
@@ -243,6 +280,9 @@ function addCmdToTable(_cmd) {
       newRow.querySelector('.cmdAttr[data-l1key="value"]').insertAdjacentHTML('beforeend', result);
       newRow.setJeeValues(_cmd, '.cmdAttr');
       jeedom.cmd.changeType(newRow, init(_cmd.subType));
+      newRow.querySelectorAll('.cmdAttr[data-l1key="type"], .cmdAttr[data-l1key="subType"]').forEach(function (selectEl) {
+        selectEl.disabled = true;
+      });
     }
   });
 }
@@ -288,7 +328,7 @@ function addAction(_action, _type) {
       if (optionsContainer) {
         optionsContainer.innerHTML = html;
         executeEmbeddedScripts(optionsContainer);
-        newRow.setJeeValues(_action, '.expressionAttr');
+        optionsContainer.setJeeValues(_action, '.expressionAttr');
       }
     });
   }

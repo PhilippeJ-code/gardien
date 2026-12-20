@@ -20,20 +20,18 @@ require_once dirname(__FILE__) . '/../../../core/php/core.inc.php';
 
 // Fonction exécutée automatiquement après l'installation du plugin
 //
-function gardien_install() 
+function gardien_install()
 {
 }
 
 // Fonction exécutée automatiquement après la mise à jour du plugin
 //
-function gardien_update() 
+function gardien_update()
 {
 }
 
 // Fonction exécutée automatiquement après la suppression du plugin
 //
-function gardien_remove() 
+function gardien_remove()
 {
 }
-
-?>
