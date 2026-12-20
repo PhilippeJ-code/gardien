@@ -16,7 +16,7 @@
  * along with Jeedom. If not, see <http://www.gnu.org/licenses/>.
  */
 
-require_once __DIR__  . '/../../../../core/php/core.inc.php';
+require_once __DIR__ . '/../../../../core/php/core.inc.php';
 
 class gardien extends eqLogic
 {
@@ -24,208 +24,256 @@ class gardien extends eqLogic
     //
     public static function cron()
     {
-
-        // Pour chacun des équipements
+        // Pour chacun des équipements actifs
         //
-        foreach (gardien::byType('gardien', true) as $gardien) {
-            if ($gardien->getIsEnable() == 1) {
-
-                // Est-il temps de gardienner ?
-                //
-                if ($gardien->getConfiguration('cron_gardiennage') != '') {
-                    try {
-                        $c = new Cron\CronExpression(checkAndFixCron($gardien->getConfiguration('cron_gardiennage')), new Cron\FieldFactory());
-                        if ($c->isDue()) {
-                            $gardien->gardienner(false);
-                        }
-                    } catch (Exception $e) {
-                        log::add('gardien', 'error', $gardien->getHumanName() . ' : ' . $e->getMessage());
+        foreach (self::byType('gardien', true) as $gardien) {
+            $cronExpr = trim((string)$gardien->getConfiguration('cron_gardiennage'));
+            if ($cronExpr !== '') {
+                try {
+                    $c = new Cron\CronExpression(checkAndFixCron($cronExpr), new Cron\FieldFactory());
+                    if ($c->isDue()) {
+                        $gardien->gardienner(false);
                     }
+                } catch (Throwable $e) {
+                    log::add('gardien', 'error', $gardien->getHumanName() . ' : ' . $e->getMessage());
                 }
             }
         }
+    }
+
+    // Évalue une condition sur une valeur déjà calculée
+    //
+    private function evaluateCondition($value, $condition, $humanTarget, $isString = false)
+    {
+        if ($isString || !is_numeric($value)) {
+            $valueExpr = '"' . str_replace(array('\\', '"'), array('\\\\', '\\"'), (string)$value) . '"';
+        } else {
+            $valueExpr = (string)$value;
+        }
+
+        $expression = $valueExpr . ' ' . $condition;
+        $scenario = null;
+        $result = evaluate(scenarioExpression::setTags(jeedom::fromHumanReadable($expression), $scenario, true));
+
+        if (!is_bool($result)) {
+            log::add(
+                'gardien',
+                'error',
+                $this->getHumanName() . ' : Condition invalide pour ' . $humanTarget . ' (' . $condition . ') - résultat non booléen : ' . var_export($result, true)
+            );
+            return false;
+        }
+
+        return $result;
     }
 
     // Fonction de gardiennage
     //
-    public function gardienner($bForceSave)
+    public function gardienner($bForceSave = false)
     {
         $bSave = false;
         $nErreurs = 0;
         $nControles = 0;
+
         // Equipements
         //
-        if ($this->getConfiguration('equipements')) {
-            $equipements = $this->getConfiguration('equipements');
-            $nControles += count($equipements);
-            for ($i = 0; $i < count($equipements);$i++) {
-                $eqLogic = eqLogic::byId(str_replace(array('eqLogic','#'), '', $equipements[$i]['eqLogic']));
-                if (!is_object($eqLogic)) {
-                    log::add('gardien', 'info', 'Equipement ' . $equipements[$i]['eqLogic'] . ' inconnu');
+        $equipements = $this->getConfiguration('equipements');
+        if (is_array($equipements)) {
+            foreach ($equipements as $i => $item) {
+                $rawEqLogic = $item['eqLogic'] ?? '';
+                if ($rawEqLogic === '') {
                     continue;
                 }
-                if (isset($equipements[$i]['options'])) {
-                    $humanEqLogic = eqLogic::toHumanReadable($equipements[$i]['eqLogic']);
-                    $expression = '(#timestamp# - strtotime(lastCommunication('. $humanEqLogic.'))) '.$equipements[$i]['options']['condition'];
-                    $scenario = null;
-                    $return = evaluate(scenarioExpression::setTags(jeedom::fromHumanReadable($expression), $scenario, true));
-                    $state = 'OK';
-                    if (is_bool($return)) {
-                        if (!$return) {
-                            $state = 'KO';
-                            $nErreurs++;
-                        }
-                    }
+                $eqLogic = eqLogic::byId(str_replace(array('eqLogic', '#'), '', $rawEqLogic));
+                if (!is_object($eqLogic)) {
+                    log::add('gardien', 'info', 'Equipement ' . $rawEqLogic . ' inconnu');
+                    continue;
+                }
 
-                    $expression = '(#timestamp# - strtotime(lastCommunication('. $humanEqLogic.')))';
-                    $scenario = null;
-                    $return = evaluate(scenarioExpression::setTags(jeedom::fromHumanReadable($expression), $scenario, true));
-                    $equipements[$i]['options']['calcul'] = $return;
+                $options = (isset($item['options']) && is_array($item['options'])) ? $item['options'] : array();
+                $condition = trim((string)($options['condition'] ?? ''));
+                $humanEqLogic = $eqLogic->getHumanName();
 
-                    if (!isset($equipements[$i]['options']['state'])) {
-                        $equipements[$i]['options']['state'] = 'Inconnu';
+                if ($condition === '') {
+                    log::add('gardien', 'warning', $this->getHumanName() . ' : Condition vide pour l\'équipement ' . $humanEqLogic);
+                    continue;
+                }
+
+                $nControles++;
+
+                $lastComm = $eqLogic->getStatus('lastCommunication');
+                $lastCommTs = ($lastComm !== '' && $lastComm !== null) ? strtotime($lastComm) : false;
+
+                if ($lastCommTs === false) {
+                    log::add('gardien', 'warning', $this->getHumanName() . ' : Aucune date de dernière communication pour ' . $humanEqLogic);
+                    $calcul = 'N/A';
+                    $state = 'KO';
+                    $nErreurs++;
+                } else {
+                    $calcul = time() - $lastCommTs;
+                    $isOk = $this->evaluateCondition($calcul, $condition, $humanEqLogic, false);
+                    $state = $isOk ? 'OK' : 'KO';
+                    if ($state === 'KO') {
+                        $nErreurs++;
                     }
-                    if ($equipements[$i]['options']['state'] != $state) {
-                        if ($state == 'KO') {
-                            $this->ActionsKO($humanEqLogic);
-                        } else {
-                            $this->ActionsOK($humanEqLogic);
-                        }
-                        $equipements[$i]['options']['state'] = $state;
-                        $bSave = true;
+                }
+
+                $oldState = $options['state'] ?? 'Inconnu';
+                $oldReturn = $options['calcul'] ?? '';
+                $equipements[$i]['options']['calcul'] = $calcul;
+
+                if ($oldState !== $state) {
+                    if ($state === 'KO') {
+                        $this->actionsKO($humanEqLogic, $calcul);
+                    } elseif ($oldState === 'KO') {
+                        $this->actionsOk($humanEqLogic, $oldReturn);
                     }
+                    $equipements[$i]['options']['state'] = $state;
+                    $bSave = true;
                 }
             }
             $this->setConfiguration('equipements', $equipements);
         }
+
         // Commandes
         //
-        if ($this->getConfiguration('commandes')) {
-            $commandes = $this->getConfiguration('commandes');
-            $nControles += count($commandes);
-            for ($i = 0; $i < count($commandes);$i++) {
-                $cmd = cmd::byId(str_replace('#', '', $commandes[$i]['cmd']));
-                if (!is_object($cmd)) {
-                    log::add('gardien', 'info', 'Commande ' . $commandes[$i]['cmd'] . ' inconnu');
+        $commandes = $this->getConfiguration('commandes');
+        if (is_array($commandes)) {
+            foreach ($commandes as $i => $item) {
+                $rawCmd = $item['cmd'] ?? '';
+                if ($rawCmd === '') {
                     continue;
                 }
-                if (isset($commandes[$i]['options'])) {
-                    $humanCmd = cmd::cmdToHumanReadable($commandes[$i]['cmd']);
-                    if ($commandes[$i]['options']['collectdate'] == 1) {
-                        $expression = '(#timestamp# - strtotime(collectDate('. $humanCmd.'))) '.$commandes[$i]['options']['condition'];
+                $cmd = cmd::byId(str_replace('#', '', $rawCmd));
+                if (!is_object($cmd)) {
+                    log::add('gardien', 'info', 'Commande ' . $rawCmd . ' inconnue');
+                    continue;
+                }
+
+                $options = (isset($item['options']) && is_array($item['options'])) ? $item['options'] : array();
+                $condition = trim((string)($options['condition'] ?? ''));
+                $humanCmd = $cmd->getHumanName();
+
+                if ($condition === '') {
+                    log::add('gardien', 'warning', $this->getHumanName() . ' : Condition vide pour la commande ' . $humanCmd);
+                    continue;
+                }
+
+                $nControles++;
+
+                $isCollectDate = !empty($options['collectdate']) && $options['collectdate'] == 1;
+
+                if ($isCollectDate) {
+                    $collectDate = $cmd->getCollectDate();
+                    $collectTs = ($collectDate !== '' && $collectDate !== null) ? strtotime($collectDate) : false;
+
+                    if ($collectTs === false) {
+                        log::add('gardien', 'warning', $this->getHumanName() . ' : Aucune date de collecte pour ' . $humanCmd);
+                        $calcul = 'N/A';
+                        $state = 'KO';
+                        $nErreurs++;
                     } else {
-                        $expression = $humanCmd.' '.$commandes[$i]['options']['condition'];
-                    }
-                    $scenario = null;
-                    $return = evaluate(scenarioExpression::setTags(jeedom::fromHumanReadable($expression), $scenario, true));
-                    $state = 'OK';
-                    if (is_bool($return)) {
-                        if (!$return) {
-                            $state = 'KO';
+                        $calcul = time() - $collectTs;
+                        $isOk = $this->evaluateCondition($calcul, $condition, $humanCmd, false);
+                        $state = $isOk ? 'OK' : 'KO';
+                        if ($state === 'KO') {
                             $nErreurs++;
                         }
                     }
+                } else {
+                    $calcul = $cmd->execCmd();
+                    if (is_bool($calcul)) {
+                        $calcul = $calcul ? 1 : 0;
+                    }
+                    $isString = ($cmd->getSubType() === 'string');
+                    $isOk = $this->evaluateCondition($calcul, $condition, $humanCmd, $isString);
+                    $state = $isOk ? 'OK' : 'KO';
+                    if ($state === 'KO') {
+                        $nErreurs++;
+                    }
+                }
 
-                    if ($commandes[$i]['options']['collectdate'] == 1) {
-                        $expression = '(#timestamp# - strtotime(collectDate('. $humanCmd.')))';
-                    } else {
-                        $expression = $humanCmd;
-                    }
-                    $scenario = null;
-                    $return = evaluate(scenarioExpression::setTags(jeedom::fromHumanReadable($expression), $scenario, true));
-                    $commandes[$i]['options']['calcul'] = $return;
+                $oldState = $options['state'] ?? 'Inconnu';
+                $oldReturn = $options['calcul'] ?? '';
+                $commandes[$i]['options']['calcul'] = $calcul;
 
-                    if (!isset($commandes[$i]['options']['state'])) {
-                        $commandes[$i]['options']['state'] = 'Inconnu';
+                if ($oldState !== $state) {
+                    if ($state === 'KO') {
+                        $this->actionsKO($humanCmd, $calcul);
+                    } elseif ($oldState === 'KO') {
+                        $this->actionsOk($humanCmd, $oldReturn);
                     }
-                    if ($commandes[$i]['options']['state'] != $state) {
-                        if ($state == 'KO') {
-                            $this->ActionsKO($humanCmd);
-                        } else {
-                            $this->ActionsOK($humanCmd);
-                        }
-                        $commandes[$i]['options']['state'] = $state;
-                        $bSave = true;
-                    }
+                    $commandes[$i]['options']['state'] = $state;
+                    $bSave = true;
                 }
             }
             $this->setConfiguration('commandes', $commandes);
         }
+
         if ($bSave || $bForceSave) {
-            $this->save();
+            $this->save(true);
         }
-        $this->getCmd(null, 'nErrors')->event($nErreurs);
-        $this->getCmd(null, 'nControls')->event($nControles);
+
+        $this->checkAndUpdateCmd('nErrors', $nErreurs);
+        $this->checkAndUpdateCmd('nControls', $nControles);
     }
 
-    // On exécute les actions ko
+    // Exécution factorisée des actions configurées (KO ou OK)
     //
-    public function actionsKO($humanEqLogic)
+    private function executeActions($configKey, $humanTarget, $returnValue = '')
     {
-        if ($this->getConfiguration('actions_ko_conf')) {
-            foreach ($this->getConfiguration('actions_ko_conf') as $action) {
-                try {
-                    $cmd = cmd::byId(str_replace('#', '', $action['cmd']));
-                    if (!is_object($cmd)) {
-                        continue;
-                    }
-                    $options = array();
-                    if (isset($action['options'])) {
-                        $options = $action['options'];
-                    }
-                    if (isset($options['title'])) {
-                        $title = trim($options['title']);
-                        $title = str_replace('#equipment#', $this->getName(), $title);
-                        $title = str_replace('#object#', str_replace('#', '', $humanEqLogic), $title);
-                        $options['title'] = $title;
-                    }
-                    if (isset($options['message'])) {
-                        $message = trim($options['message']);
-                        $message = str_replace('#equipment#', $this->getName(), $message);
-                        $message = str_replace('#object#', str_replace('#', '', $humanEqLogic), $message);
-                        $options['message'] = $message;
-                    }
-                    scenarioExpression::createAndExec('action', $action['cmd'], $options);
-                } catch (Exception $e) {
-                    log::add('gardien', 'error', $this->getHumanName() . __(' : Erreur lors de l\'éxecution de ', __FILE__) . $action['cmd'] . __('. Détails : ', __FILE__) . $e->getMessage());
+        $actions = $this->getConfiguration($configKey);
+        if (!is_array($actions)) {
+            return;
+        }
+
+        $cleanObject = str_replace('#', '', (string)$humanTarget);
+        $cleanReturn = str_replace('#', '', (string)$returnValue);
+        $replacements = array(
+            '#equipment#' => $this->getName(),
+            '#object#' => $cleanObject,
+            '#return#' => $cleanReturn,
+        );
+
+        foreach ($actions as $action) {
+            if (empty($action['cmd'])) {
+                continue;
+            }
+            try {
+                $cmd = cmd::byId(str_replace('#', '', $action['cmd']));
+                if (!is_object($cmd)) {
+                    continue;
                 }
+                $options = (isset($action['options']) && is_array($action['options'])) ? $action['options'] : array();
+                if (isset($options['title'])) {
+                    $options['title'] = strtr(trim((string)$options['title']), $replacements);
+                }
+                if (isset($options['message'])) {
+                    $options['message'] = strtr(trim((string)$options['message']), $replacements);
+                }
+                scenarioExpression::createAndExec('action', $action['cmd'], $options);
+            } catch (Throwable $e) {
+                log::add(
+                    'gardien',
+                    'error',
+                    $this->getHumanName() . __(' : Erreur lors de l\'exécution de ', __FILE__) . $action['cmd'] . __('. Détails : ', __FILE__) . $e->getMessage()
+                );
             }
         }
     }
 
-    // On exécute les actions ok
+    // On exécute les actions KO
     //
-    public function actionsOk($humanEqLogic)
+    public function actionsKO($humanEqLogic, $returnValue = '')
     {
-        if ($this->getConfiguration('actions_ok_conf')) {
-            foreach ($this->getConfiguration('actions_ok_conf') as $action) {
-                try {
-                    $cmd = cmd::byId(str_replace('#', '', $action['cmd']));
-                    if (!is_object($cmd)) {
-                        continue;
-                    }
-                    $options = array();
-                    if (isset($action['options'])) {
-                        $options = $action['options'];
-                    }
-                    if (isset($options['title'])) {
-                        $title = trim($options['title']);
-                        $title = str_replace('#equipment#', $this->getName(), $title);
-                        $title = str_replace('#object#', str_replace('#', '', $humanEqLogic), $title);
-                        $options['title'] = $title;
-                    }
-                    if (isset($options['message'])) {
-                        $message = trim($options['message']);
-                        $message = str_replace('#equipment#', $this->getName(), $message);
-                        $message = str_replace('#object#', str_replace('#', '', $humanEqLogic), $message);
-                        $options['message'] = $message;
-                    }
-                    scenarioExpression::createAndExec('action', $action['cmd'], $options);
-                } catch (Exception $e) {
-                    log::add('gardien', 'error', $this->getHumanName() . __(' : Erreur lors de l\'éxecution de ', __FILE__) . $action['cmd'] . __('. Détails : ', __FILE__) . $e->getMessage());
-                }
-            }
-        }
+        $this->executeActions('actions_ko_conf', $humanEqLogic, $returnValue);
+    }
+
+    // On exécute les actions OK
+    //
+    public function actionsOk($humanEqLogic, $oldReturn = '')
+    {
+        $this->executeActions('actions_ok_conf', $humanEqLogic, $oldReturn);
     }
 
     public function rafraichir()
@@ -233,55 +281,20 @@ class gardien extends eqLogic
         $this->gardienner(true);
     }
 
-    // Fonction exécutée automatiquement avant la création de l'équipement
-    //
-    public function preInsert()
-    {
-
-    }
-
-    // Fonction exécutée automatiquement après la création de l'équipement
-    //
-    public function postInsert()
-    {
-
-    }
-
-    // Fonction exécutée automatiquement avant la mise à jour de l'équipement
-    //
-    public function preUpdate()
-    {
-
-    }
-
-    // Fonction exécutée automatiquement après la mise à jour de l'équipement
-    //
-    public function postUpdate()
-    {
-    }
-
-    // Fonction exécutée automatiquement avant la sauvegarde (création ou mise à jour) de l'équipement
-    //
-    public function preSave()
-    {
-
-    }
-
     // Fonction exécutée automatiquement après la sauvegarde (création ou mise à jour) de l'équipement
     //
     public function postSave()
     {
-
         $refresh = $this->getCmd(null, 'refresh');
         if (!is_object($refresh)) {
             $refresh = new gardienCmd();
             $refresh->setName(__('Rafraichir', __FILE__));
+            $refresh->setEqLogic_id($this->getId());
+            $refresh->setLogicalId('refresh');
+            $refresh->setType('action');
+            $refresh->setSubType('other');
+            $refresh->save();
         }
-        $refresh->setEqLogic_id($this->getId());
-        $refresh->setLogicalId('refresh');
-        $refresh->setType('action');
-        $refresh->setSubType('other');
-        $refresh->save();
 
         $nControles = $this->getCmd(null, 'nControls');
         if (!is_object($nControles)) {
@@ -289,12 +302,12 @@ class gardien extends eqLogic
             $nControles->setName(__('Controles', __FILE__));
             $nControles->setIsVisible(1);
             $nControles->setIsHistorized(0);
+            $nControles->setEqLogic_id($this->getId());
+            $nControles->setType('info');
+            $nControles->setSubType('numeric');
+            $nControles->setLogicalId('nControls');
+            $nControles->save();
         }
-        $nControles->setEqLogic_id($this->getId());
-        $nControles->setType('info');
-        $nControles->setSubType('numeric');
-        $nControles->setLogicalId('nControls');
-        $nControles->save();
 
         $nErreurs = $this->getCmd(null, 'nErrors');
         if (!is_object($nErreurs)) {
@@ -302,56 +315,54 @@ class gardien extends eqLogic
             $nErreurs->setName(__('Erreurs', __FILE__));
             $nErreurs->setIsVisible(1);
             $nErreurs->setIsHistorized(0);
+            $nErreurs->setEqLogic_id($this->getId());
+            $nErreurs->setType('info');
+            $nErreurs->setSubType('numeric');
+            $nErreurs->setLogicalId('nErrors');
+            $nErreurs->save();
         }
-        $nErreurs->setEqLogic_id($this->getId());
-        $nErreurs->setType('info');
-        $nErreurs->setSubType('numeric');
-        $nErreurs->setLogicalId('nErrors');
-        $nErreurs->save();
     }
 
-    // Fonction exécutée automatiquement avant la suppression de l'équipement
-    //
-    public function preRemove()
-    {
-
-    }
-
-    // Fonction exécutée automatiquement après la suppression de l'équipement
-    //
-    public function postRemove()
-    {
-
-    }
-
-    // Permet de modifier l'affichage du widget (également utilisable par les commandes)
+    // Permet de modifier l'affichage du widget
     //
     public function toHtml($_version = 'dashboard')
     {
         $isWidgetPlugin = $this->getConfiguration('isWidgetPlugin');
 
         if (!$isWidgetPlugin) {
-            return eqLogic::toHtml($_version);
+            return parent::toHtml($_version);
         }
-        
+
         $replace = $this->preToHtml($_version);
         if (!is_array($replace)) {
             return $replace;
         }
         $version = jeedom::versionAlias($_version);
 
-        $obj = $this->getCmd(null, 'refresh');
-        $replace["#idRefresh#"] = $obj->getId();
+        $refreshCmd = $this->getCmd(null, 'refresh');
+        $replace['#idRefresh#'] = is_object($refreshCmd) ? $refreshCmd->getId() : '';
 
-        $obj = $this->getCmd(null, 'nErrors');
-        $replace["#nErrors#"] = $obj->execCmd();
-        $replace["#idnErrors#"] = $obj->getId();
+        $errorsCmd = $this->getCmd(null, 'nErrors');
+        if (is_object($errorsCmd)) {
+            $valErrors = $errorsCmd->execCmd();
+            $replace['#nErrors#'] = ($valErrors === '' || $valErrors === null) ? 0 : $valErrors;
+            $replace['#idnErrors#'] = $errorsCmd->getId();
+        } else {
+            $replace['#nErrors#'] = 0;
+            $replace['#idnErrors#'] = '';
+        }
 
-        $obj = $this->getCmd(null, 'nControls');
-        $replace["#nControls#"] = $obj->execCmd();
-        $replace["#idnControls#"] = $obj->getId();
+        $controlsCmd = $this->getCmd(null, 'nControls');
+        if (is_object($controlsCmd)) {
+            $valControls = $controlsCmd->execCmd();
+            $replace['#nControls#'] = ($valControls === '' || $valControls === null) ? 0 : $valControls;
+            $replace['#idnControls#'] = $controlsCmd->getId();
+        } else {
+            $replace['#nControls#'] = 0;
+            $replace['#idnControls#'] = '';
+        }
 
-      return $this->postToHtml($_version, template_replace($replace, getTemplate('core', $version, 'gardien_display', 'gardien')));
+        return $this->postToHtml($_version, template_replace($replace, getTemplate('core', $version, 'gardien_display', 'gardien')));
     }
 }
 
@@ -361,11 +372,9 @@ class gardienCmd extends cmd
     //
     public function execute($_options = array())
     {
-
         $eqlogic = $this->getEqLogic();
-        if ($this->getLogicalId() == 'refresh') {
+        if (is_object($eqlogic) && $this->getLogicalId() === 'refresh') {
             $eqlogic->rafraichir();
         }
     }
-
 }

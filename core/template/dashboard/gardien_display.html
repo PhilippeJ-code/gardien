@@ -3,147 +3,145 @@
     data-translate-category="#translate_category#" data-category="#category#" data-tags="#tags#"
     style="width: #width#;height: #height#;#style#">
 
-    <div class="classContenant#uid#" id="idResume#uid#">
-
-        <div class="classFlex#uid#">
-
-            <div class="classTuile#uid#">
-
-                <a href="#eqLink#" <span id="idNomObjet#uid#" class="cursor">#name_display#</span></a>
-
-                <span id="idRafraichir#uid#" class="cmd refresh pull-right cursor classRefresh#uid#" data-cmd_id="#idRefresh#">
-                    <i class="fas fa-sync"></i>
-                </span>
-
-                </br></br></br>
-
-                <span class="classSousTitre#uid#">Nombre de contrôles</span>
-                <span class="classValeur#uid#" id="idNombreControles#uid#"></span></br>
-                <span class="classSousTitre#uid#">Nombre d'erreurs</span>
-                <span class="classValeur#uid#" id="idNombreErreurs#uid#"></span></br>
-
-            </div>
-      
+    <div class="gardien-container-#uid#" id="idResume#uid#">
+        <div class="gardien-header-#uid#">
+            <a href="#eqLink#" class="gardien-title-#uid# cursor" id="idNomObjet#uid#">#name_display#</a>
+            <span id="idRafraichir#uid#" class="cmd refresh cursor gardien-refresh-#uid#" data-cmd_id="#idRefresh#" title="{{Rafraîchir}}">
+                <i class="fas fa-sync"></i>
+            </span>
         </div>
-      
+
+        <div class="gardien-body-#uid#">
+            <div class="gardien-row-#uid#">
+                <span class="gardien-label-#uid#">{{Nombre de contrôles}}</span>
+                <span class="gardien-value-#uid#" id="idNombreControles#uid#"></span>
+            </div>
+            <div class="gardien-row-#uid#">
+                <span class="gardien-label-#uid#">{{Nombre d'erreurs}}</span>
+                <span class="gardien-value-#uid#" id="idNombreErreurs#uid#"></span>
+            </div>
+        </div>
     </div>
 
     <style>
-
-        .classContenant#uid# {
+        .gardien-container-#uid# {
             width: 100%;
             height: 100%;
-            background-color: #ffffff;
-            border: 1px solid #000000;
-            border-radius: 8px;
-            color: #000000;
-        }
-
-        .classFlex#uid# {
+            box-sizing: border-box;
+            padding: 8px;
             display: flex;
-            justify-content: space-around;
-        }
-
-        .classTuile#uid# {
-            width: 96%;
-            height: 40px;
-            position: relative;
-            margin-top: 8px;
-            border: 1px solid #808080;
+            flex-direction: column;
+            gap: 8px;
+            background-color: var(--bg-modal-color, #ffffff);
+            border: 1px solid var(--border-color, #808080);
             border-radius: 8px;
+            color: var(--txt-color, #000000);
         }
 
-        .classDemiTuile#uid# {
-            width: 46%;
-            height: 160px;
-            margin-top: 8px;
+        .gardien-header-#uid# {
             position: relative;
-            border: 1px solid #808080;
-            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 32px;
+            padding: 4px 28px;
+            border: 1px solid var(--border-color, #808080);
+            border-radius: 6px;
         }
 
-        .classLibelleTuile#uid# {
-            position: absolute;
-            width: 100%;
+        .gardien-title-#uid# {
             text-align: center;
             font-size: 14px;
-            color: #808080;
-            bottom: 5px;
+            font-weight: 600;
+            color: var(--txt-color, #808080) !important;
+            text-decoration: none;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
         }
 
-        #idNomObjet#uid# {
+        .gardien-refresh-#uid# {
             position: absolute;
-            width: 65%;
-            top: 10px;
-            left: 50px;
-            text-align: center;
+            right: 8px;
+            top: 50%;
+            transform: translateY(-50%);
+            color: var(--txt-color, #808080);
+            opacity: 0.75;
+            transition: opacity 0.2s ease, color 0.2s ease;
+        }
+
+        .gardien-refresh-#uid#:hover {
+            opacity: 1;
+            color: var(--al-warning-color, #e67e22);
+        }
+
+        .gardien-body-#uid# {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            padding: 4px 10px;
+        }
+
+        .gardien-row-#uid# {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
             font-size: 14px;
-            color: #808080 !important;
         }
 
-        .classRefresh#uid# {
-            position: absolute;
-            width: 20px;
-            height: 20px;
-            right: 3px;
-            top: 3px;
-            filter: invert(56%) sepia(0%) saturate(299%) hue-rotate(144deg) brightness(89%) contrast(94%);
+        .gardien-label-#uid# {
+            color: var(--sc-lightTxt-color, #808080);
         }
 
-        .classRefresh#uid#:hover {
-            filter: invert(29%) sepia(99%) saturate(1522%) hue-rotate(346deg) brightness(102%) contrast(96%);
+        .gardien-value-#uid# {
+            font-weight: 600;
+            color: var(--txt-color, #000000);
         }
 
-        .classSousTitre#uid# {
-            position: absolute;
-            width: 100%;
-            left: 20px;
-            text-align: left;
-            font-size: 14px;
-            color: #808080;
+        .gardien-value-#uid#.gardien-has-error {
+            color: var(--al-danger-color, #e74c3c);
         }
-
-        .classValeur#uid# {
-            position: absolute;
-            width: 100%;
-            right: 25px;
-            text-align: right;
-            font-size: 14px;
-            color: #000000;
-        }
-
     </style>
 
     <script type="text/javascript">
-
-        // Click pour rafraichir
-        //
-        el = document.getElementById('idRafraichir#uid#');
-        el.removeEventListener('click', eventRefresh);
-        el.addEventListener('click', eventRefresh);
-
-        function eventRefresh() {
-            jeedom.cmd.execute({
-                id: '#idRefresh#'
-            });
-        }
-
-        jeedom.cmd.addUpdateFunction('#idnErrors#', Update#uid#idnErrors);
-        function Update#uid#idnErrors(_options) {
-            if (is_object(cmd1 = document.getElementById('idNombreErreurs#uid#'))) {
-                cmd1.innerHTML = _options.display_value;            
+        (function () {
+            const refreshId = '#idRefresh#';
+            const refreshEl = document.getElementById('idRafraichir#uid#');
+            if (refreshEl && refreshId !== '') {
+                refreshEl.addEventListener('click', function () {
+                    jeedom.cmd.execute({ id: refreshId });
+                });
             }
-        }
-        Update#uid#idnErrors({ display_value: '#nErrors#' });
 
-        jeedom.cmd.addUpdateFunction('#idnControls#', Update#uid#idnControls);
-        function Update#uid#idnControls(_options) {
-            if (is_object(cmd1 = document.getElementById('idNombreControles#uid#'))) {
-                cmd1.innerHTML = _options.display_value;            
+            function updateErrors(_options) {
+                const el = document.getElementById('idNombreErreurs#uid#');
+                if (el) {
+                    const val = _options.display_value;
+                    el.textContent = val;
+                    if (Number(val) > 0) {
+                        el.classList.add('gardien-has-error');
+                    } else {
+                        el.classList.remove('gardien-has-error');
+                    }
+                }
             }
-        }
-        Update#uid#idnControls({ display_value: '#nControls#' });
 
+            function updateControls(_options) {
+                const el = document.getElementById('idNombreControles#uid#');
+                if (el) {
+                    el.textContent = _options.display_value;
+                }
+            }
+
+            if ('#idnErrors#' !== '') {
+                jeedom.cmd.addUpdateFunction('#idnErrors#', updateErrors);
+            }
+            updateErrors({ display_value: '#nErrors#' });
+
+            if ('#idnControls#' !== '') {
+                jeedom.cmd.addUpdateFunction('#idnControls#', updateControls);
+            }
+            updateControls({ display_value: '#nControls#' });
+        })();
     </script>
-
 </div>

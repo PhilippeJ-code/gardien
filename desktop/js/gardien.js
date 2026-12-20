@@ -1,4 +1,3 @@
-
 /* This file is part of Jeedom.
  *
  * Jeedom is free software: you can redistribute it and/or modify
@@ -15,223 +14,252 @@
  * along with Jeedom. If not, see <http://www.gnu.org/licenses/>.
  */
 
-// Event Add Action
+// Exécute les balises <script> injectées dynamiquement dans un conteneur sans fuite dans document.body
 //
-function eventAddAction()
-{
-    addAction({}, this.getAttribute('data-type'));
+function executeEmbeddedScripts(container) {
+  const scripts = container.querySelectorAll('script');
+  scripts.forEach(function (script) {
+    const newScript = document.createElement('script');
+    if (script.src) {
+      newScript.src = script.src;
+    } else {
+      newScript.textContent = script.textContent;
+    }
+    script.parentNode.replaceChild(newScript, script);
+  });
 }
 
-els = document.querySelectorAll(".addAction");
-els.forEach(function(el) {
-    el.removeEventListener('click', eventAddAction);
-    el.addEventListener('click', eventAddAction);
-});
-
-// Event Select Action
+// Retourne le HTML de l'icône de statut
 //
-function eventSelectAction()
-{
-    var type = this.getAttribute('data-type');
-    var el = this.closest('.' + type).querySelector('.expressionAttr[data-l1key=cmd]');
+function getStatusIconHtml(state) {
+  switch (state) {
+    case 'KO':
+      return '<i class="far fa-thumbs-down" style="color: red !important;"></i>';
+    case 'OK':
+      return '<i class="far fa-thumbs-up" style="color: green !important;"></i>';
+    default:
+      return '<i class="far fa-question-circle" style="color: blue !important;"></i>';
+  }
+}
 
-    jeedom.cmd.getSelectModal({ cmd: { type: 'action' } }, function (result) {
-        el.value = result.human;
-        jeedom.cmd.displayActionOption(el.value, '', function (html) {
-            el.closest('.' + type).querySelector('.actionOptions').innerHTML= html;
-            let scripts = el.closest('.' + type).querySelector('.actionOptions').querySelectorAll('script');
-            scripts.forEach(script => {
-              let newScript = document.createElement('script');
-              newScript.text = script.text;
-              document.body.appendChild(newScript);
-              script.remove();
-            });
-        });   
+// Réinitialise l'état visuel et caché d'une ligne de surveillance lors d'un changement de cible
+//
+function resetMonitoringRowState(row) {
+  const stateInput = row.querySelector('.expressionAttr[data-l1key="options"][data-l2key="state"]');
+  const calculInput = row.querySelector('.expressionAttr[data-l1key="options"][data-l2key="calcul"]');
+  const calculLabel = row.querySelector('.gardien-calcul-label');
+  const statusIcon = row.querySelector('.gardien-status-icon');
+
+  if (stateInput) stateInput.value = 'Inconnu';
+  if (calculInput) calculInput.value = '';
+  if (calculLabel) calculLabel.textContent = '';
+  if (statusIcon) statusIcon.innerHTML = getStatusIconHtml('Inconnu');
+}
+
+// Délégation d'événements pour l'onglet Actions
+//
+(function initGardienEvents() {
+  const actionsTab = document.getElementById('actionstab');
+  if (actionsTab) {
+    actionsTab.addEventListener('click', function (event) {
+      const addBtn = event.target.closest('.addAction');
+      if (addBtn) {
+        addAction({}, addBtn.getAttribute('data-type'));
+        return;
+      }
+
+      const removeBtn = event.target.closest('.bt_removeAction');
+      if (removeBtn) {
+        const type = removeBtn.getAttribute('data-type');
+        const row = removeBtn.closest('.' + type);
+        if (row) row.remove();
+        return;
+      }
+
+      const selectBtn = event.target.closest('.listCmdAction');
+      if (selectBtn) {
+        const type = selectBtn.getAttribute('data-type');
+        const row = selectBtn.closest('.' + type);
+        const inputEl = row ? row.querySelector('.expressionAttr[data-l1key="cmd"]') : null;
+        if (!inputEl) return;
+
+        jeedom.cmd.getSelectModal({ cmd: { type: 'action' } }, function (result) {
+          inputEl.value = result.human;
+          jeedom.cmd.displayActionOption(inputEl.value, '', function (html) {
+            const optionsContainer = row.querySelector('.actionOptions');
+            if (optionsContainer) {
+              optionsContainer.innerHTML = html;
+              executeEmbeddedScripts(optionsContainer);
+            }
+          });
+        });
+      }
     });
-}
+  }
 
-// Event Remove Action
-//
-function eventRemoveAction()
-{
-    var type = this.getAttribute('data-type');
-    this.removeEventListener('click', eventRemoveAction);
-    this.removeEventListener('click', eventSelectAction);
-    this.closest('.' + type).remove();
-}
+  const surveillanceTab = document.getElementById('surveillancetab');
+  if (surveillanceTab) {
+    surveillanceTab.addEventListener('click', function (event) {
+      const addEqBtn = event.target.closest('.addEquipment');
+      if (addEqBtn) {
+        addEquipment({}, addEqBtn.getAttribute('data-type'));
+        return;
+      }
 
-// Event Add Equipment
-//
-function eventAddEquipment()
-{
-    addEquipment({}, this.getAttribute('data-type'));
-}
+      const removeEqBtn = event.target.closest('.bt_removeEquipment');
+      if (removeEqBtn) {
+        const type = removeEqBtn.getAttribute('data-type');
+        const row = removeEqBtn.closest('.' + type);
+        if (row) row.remove();
+        return;
+      }
 
-els = document.querySelectorAll(".addEquipment");
-els.forEach(function(el) {
-    el.removeEventListener('click', eventAddEquipment);
-    el.addEventListener('click', eventAddEquipment);
-});
+      const selectEqBtn = event.target.closest('.listEquipment');
+      if (selectEqBtn) {
+        const type = selectEqBtn.getAttribute('data-type');
+        const row = selectEqBtn.closest('.' + type);
+        const inputEl = row ? row.querySelector('.expressionAttr[data-l1key="eqLogic"]') : null;
+        if (!inputEl) return;
 
-// Event Remove Equipment
-//
-function eventRemoveEquipment()
-{
-    var type = this.getAttribute('data-type');
-    this.removeEventListener('click', eventRemoveEquipment);
-    this.removeEventListener('click', eventSelectEquipment);
-    this.closest('.' + type).remove();
-}
+        jeedom.eqLogic.getSelectModal({ options: {} }, function (result) {
+          if (inputEl.value !== result.human) {
+            inputEl.value = result.human;
+            resetMonitoringRowState(row);
+          }
+        });
+        return;
+      }
 
-// Event Select Equipment
-//
-function eventSelectEquipment()
-{
-    var type = this.getAttribute('data-type');
-    var el = this.closest('.' + type).querySelector('.expressionAttr[data-l1key=eqLogic]');
+      const addCmdBtn = event.target.closest('.addCommand');
+      if (addCmdBtn) {
+        addInfo({}, addCmdBtn.getAttribute('data-type'));
+        return;
+      }
 
-    jeedom.eqLogic.getSelectModal({ options: {} }, function (result) {
-        el.value = result.human;
-  });
-}
+      const removeInfoBtn = event.target.closest('.bt_removeInfo');
+      if (removeInfoBtn) {
+        const type = removeInfoBtn.getAttribute('data-type');
+        const row = removeInfoBtn.closest('.' + type);
+        if (row) row.remove();
+        return;
+      }
 
-// Event Add Info
-//
-function eventAddInfo()
-{
-    addInfo({}, this.getAttribute('data-type'));
-}
+      const selectInfoBtn = event.target.closest('.listCmdInfo');
+      if (selectInfoBtn) {
+        const type = selectInfoBtn.getAttribute('data-type');
+        const row = selectInfoBtn.closest('.' + type);
+        const inputEl = row ? row.querySelector('.expressionAttr[data-l1key="cmd"]') : null;
+        if (!inputEl) return;
 
-els = document.querySelectorAll(".addCommand");
-els.forEach(function(el) {
-    el.removeEventListener('click', eventAddInfo);
-    el.addEventListener('click', eventAddInfo);
-});
-
-// Event Remove Info
-//
-function eventRemoveInfo()
-{
-    var type = this.getAttribute('data-type');
-    this.removeEventListener('click', eventRemoveInfo);
-    this.removeEventListener('click', eventSelectInfo);
-    this.closest('.' + type).remove();
-}
-
-// Event Select Info
-//
-function eventSelectInfo()
-{
-    var type = this.getAttribute('data-type');
-    var el = this.closest('.' + type).querySelector('.expressionAttr[data-l1key=cmd]');
-
-    jeedom.cmd.getSelectModal({ cmd: { type: 'info' } }, function (result) {
-      el.value = result.human;
-  });
-}
+        jeedom.cmd.getSelectModal({ cmd: { type: 'info' } }, function (result) {
+          if (inputEl.value !== result.human) {
+            inputEl.value = result.human;
+            resetMonitoringRowState(row);
+          }
+        });
+      }
+    });
+  }
+})();
 
 // Add command
 //
 function addCmdToTable(_cmd) {
+  const tableCmd = document.getElementById('table_cmd');
+  if (tableCmd == null) return;
 
-    if (document.getElementById('table_cmd') == null) return
-    if (document.querySelector('#table_cmd thead') == null) {
-      table = '<thead>'
-      table += '<tr>'
-      table += '<th>{{Id}}</th>'
-      table += '<th>{{Nom}}</th>'
-      table += '<th>{{Type}}</th>'
-      table += '<th>{{Paramètres}}</th>'
-      table += '<th>{{Etat}}</th>'
-      table += '<th>{{Action}}</th>'
-      table += '</tr>'
-      table += '</thead>'
-      table += '<tbody>'
-      table += '</tbody>'
-      document.getElementById('table_cmd').insertAdjacentHTML('beforeend', table)
-    }
-    if (!isset(_cmd)) {
-      var _cmd = { configuration: {} }
-    }
-    if (!isset(_cmd.configuration)) {
-      _cmd.configuration = {}
-    }
-    var tr = ''
-    tr += '<td style="min-width:50px;width:70px;">'
-    tr += '<span class="cmdAttr" data-l1key="id"></span>'
-    tr += '</td>'
-    tr += '<td>'
-    tr += '<div class="row">'
-    tr += '<div class="col-sm-6">'
-    tr += '<a class="cmdAction btn btn-default btn-sm" data-l1key="chooseIcon"><i class="fa fa-flag"></i> Icône</a>'
-    tr += '<span class="cmdAttr" data-l1key="display" data-l2key="icon" style="margin-left : 10px;"></span>'
-    tr += '</div>'
-    tr += '<div class="col-sm-6">'
-    tr += '<input class="cmdAttr form-control input-sm" data-l1key="name">'
-    tr += '</div>'
-    tr += '</div>'
-    tr += '<select class="cmdAttr form-control input-sm" data-l1key="value" style="display : none;margin-top : 5px;" title="{{La valeur de la commande vaut par défaut la commande}}">'
-    tr += '<option value="">Aucune</option>'
-    tr += '</select>'
-    tr += '</td>'
-    tr += '<td>'
-    tr += '<span class="type" type="' + init(_cmd.type) + '">' + jeedom.cmd.availableType() + '</span>'
-    tr += '<span class="subType" subType="' + init(_cmd.subType) + '"></span>'
-    tr += '</td>'
-    tr += '<td>'
-    tr += '<input class="tooltips cmdAttr form-control input-sm" data-l1key="configuration" data-l2key="minValue" placeholder="{{Min}}" title="{{Min}}" style="width:30%;display:inline-block;">'
-    tr += '<input class="tooltips cmdAttr form-control input-sm" data-l1key="configuration" data-l2key="maxValue" placeholder="{{Max}}" title="{{Max}}" style="width:30%;display:inline-block;">'
-    tr += '<input class="cmdAttr form-control input-sm" data-l1key="unite" placeholder="{{Unité}}" title="{{Unité}}" style="width:30%;display:inline-block;margin-left:2px;">'
-    tr += '<input class="tooltips cmdAttr form-control input-sm" data-l1key="configuration" data-l2key="listValue" placeholder="{{Liste de valeur|texte séparé par ;}}" title="{{Liste}}">'
-    tr += '<span><label class="checkbox-inline"><input type="checkbox" class="cmdAttr checkbox-inline" data-l1key="isVisible" checked/>{{Afficher}}</label></span> '
-    tr += '<span><label class="checkbox-inline"><input type="checkbox" class="cmdAttr checkbox-inline" data-l1key="isHistorized" checked/>{{Historiser}}</label></span> '
-    tr += '<span><label class="checkbox-inline"><input type="checkbox" class="cmdAttr" data-l1key="display" data-l2key="invertBinary"/>{{Inverser}}</label></span> '
-    tr += '</td>'
-    tr += '<td>'
-    tr += '<span class="cmdAttr" data-l1key="htmlstate"></span>'
-    tr += '</td>'
-    tr += '<td>'
-    if (is_numeric(_cmd.id)) {
-      tr += '<a class="btn btn-default btn-xs cmdAction" data-action="configure"><i class="fas fa-cogs"></i></a> '
-      tr += '<a class="btn btn-default btn-xs cmdAction" data-action="test"><i class="fa fa-rss"></i> {{Tester}}</a>'
-    }
-    tr += '<i class="fas fa-minus-circle pull-right cmdAction cursor" data-action="remove"></i>'
-    tr += '</td>'
+  if (tableCmd.querySelector('thead') == null) {
+    let table = '<thead>';
+    table += '<tr>';
+    table += '<th>{{Id}}</th>';
+    table += '<th>{{Nom}}</th>';
+    table += '<th>{{Type}}</th>';
+    table += '<th>{{Paramètres}}</th>';
+    table += '<th>{{Etat}}</th>';
+    table += '<th>{{Action}}</th>';
+    table += '</tr>';
+    table += '</thead>';
+    table += '<tbody>';
+    table += '</tbody>';
+    tableCmd.insertAdjacentHTML('beforeend', table);
+  }
 
-    let newRow = document.createElement('tr')
-    newRow.innerHTML = tr
-    newRow.addClass('cmd')
-    newRow.setAttribute('data-cmd_id', init(_cmd.id))
-    document.getElementById('table_cmd').querySelector('tbody').appendChild(newRow)
+  if (!isset(_cmd)) {
+    _cmd = { configuration: {} };
+  }
+  if (!isset(_cmd.configuration)) {
+    _cmd.configuration = {};
+  }
 
-    jeedom.eqLogic.buildSelectCmd({
-      id: document.querySelector('.eqLogicAttr[data-l1key="id"]').jeeValue(),
-      filter: { type: 'info' },
-      error: function(error) {
-        jeedomUtils.showAlert({ message: error.message, level: 'danger' })
-      },
-        success: function(result) {
-            newRow.querySelector('.cmdAttr[data-l1key="value"]').insertAdjacentHTML('beforeend', result)
-            newRow.setJeeValues(_cmd, '.cmdAttr')
-            jeedom.cmd.changeType(newRow, init(_cmd.subType))
-        }
-    })
+  let tr = '';
+  tr += '<td style="min-width:50px;width:70px;">';
+  tr += '<span class="cmdAttr" data-l1key="id"></span>';
+  tr += '</td>';
+  tr += '<td>';
+  tr += '<div class="row">';
+  tr += '<div class="col-sm-6">';
+  tr += '<a class="cmdAction btn btn-default btn-sm" data-l1key="chooseIcon"><i class="fa fa-flag"></i> {{Icône}}</a>';
+  tr += '<span class="cmdAttr" data-l1key="display" data-l2key="icon" style="margin-left : 10px;"></span>';
+  tr += '</div>';
+  tr += '<div class="col-sm-6">';
+  tr += '<input class="cmdAttr form-control input-sm" data-l1key="name">';
+  tr += '</div>';
+  tr += '</div>';
+  tr += '<select class="cmdAttr form-control input-sm" data-l1key="value" style="display : none;margin-top : 5px;" title="{{La valeur de la commande vaut par défaut la commande}}">';
+  tr += '<option value="">{{Aucune}}</option>';
+  tr += '</select>';
+  tr += '</td>';
+  tr += '<td>';
+  tr += '<span class="type" type="' + init(_cmd.type) + '">' + jeedom.cmd.availableType() + '</span>';
+  tr += '<span class="subType" subType="' + init(_cmd.subType) + '"></span>';
+  tr += '</td>';
+  tr += '<td>';
+  tr += '<span><label class="checkbox-inline"><input type="checkbox" class="cmdAttr checkbox-inline" data-l1key="isVisible" checked/>{{Afficher}}</label></span> ';
+  tr += '<span><label class="checkbox-inline"><input type="checkbox" class="cmdAttr checkbox-inline" data-l1key="isHistorized"/>{{Historiser}}</label></span> ';
+  tr += '</td>';
+  tr += '<td>';
+  tr += '<span class="cmdAttr" data-l1key="htmlstate"></span>';
+  tr += '</td>';
+  tr += '<td>';
+  if (is_numeric(_cmd.id)) {
+    tr += '<a class="btn btn-default btn-xs cmdAction" data-action="configure"><i class="fas fa-cogs"></i></a> ';
+    tr += '<a class="btn btn-default btn-xs cmdAction" data-action="test"><i class="fa fa-rss"></i> {{Tester}}</a>';
+  }
+  tr += '</td>';
+
+  const newRow = document.createElement('tr');
+  newRow.innerHTML = tr;
+  newRow.addClass('cmd');
+  newRow.setAttribute('data-cmd_id', init(_cmd.id));
+  tableCmd.querySelector('tbody').appendChild(newRow);
+
+  jeedom.eqLogic.buildSelectCmd({
+    id: document.querySelector('.eqLogicAttr[data-l1key="id"]').jeeValue(),
+    filter: { type: 'info' },
+    error: function (error) {
+      jeedomUtils.showAlert({ message: error.message, level: 'danger' });
+    },
+    success: function (result) {
+      newRow.querySelector('.cmdAttr[data-l1key="value"]').insertAdjacentHTML('beforeend', result);
+      newRow.setJeeValues(_cmd, '.cmdAttr');
+      jeedom.cmd.changeType(newRow, init(_cmd.subType));
+    }
+  });
 }
 
-// Add Action
+// Add Action (chargement asynchrone des options d'action)
 //
 function addAction(_action, _type) {
-
   if (!isset(_action)) {
-    _action = {}
+    _action = {};
   }
   if (!isset(_action.options)) {
-    _action.options = {}
+    _action.options = {};
   }
 
-  var div = '<div class="' + _type + '">'
+  let div = '<div class="' + _type + '">';
   div += '<div class="form-group">';
-  div += '<label class="col-sm-1 control-label">Action</label>';  
+  div += '<label class="col-sm-1 control-label">{{Action}}</label>';
   div += '<div class="col-sm-3">';
   div += '<div class="input-group">';
   div += '<span class="input-group-btn">';
@@ -243,65 +271,45 @@ function addAction(_action, _type) {
   div += '</span>';
   div += '</div>';
   div += '</div>';
-  div += '<div class="col-sm-4 actionOptions">';
-  div += jeedom.cmd.displayActionOption(init(_action.cmd, ''), _action.options);
+  div += '<div class="col-sm-8 actionOptions"></div>';
   div += '</div>';
   div += '</div>';
-  div += '</div>';
-  
-  document.getElementById('div_' + _type).insertAdjacentHTML('beforeend', div);
-  let scripts = document.getElementById('div_' + _type).querySelectorAll('script');
-  scripts.forEach(script => {
-    let newScript = document.createElement('script');
-    newScript.text = script.text;
-    document.body.appendChild(newScript);
-    script.remove();
-  });
 
-  var newRow = document.querySelectorAll('#div_' + _type + ' .' + _type + '').last();
+  const container = document.getElementById('div_' + _type);
+  container.insertAdjacentHTML('beforeend', div);
 
+  const newRow = container.querySelectorAll('.' + _type).last();
   newRow.setJeeValues(_action, '.expressionAttr');
 
-  let el = newRow.querySelector(".bt_removeAction");
-  el.addEventListener('click', eventRemoveAction);
-
-  el = newRow.querySelector(".listCmdAction");
-  el.addEventListener('click', eventSelectAction); 
-  
+  const cmdValue = init(_action.cmd, '');
+  if (cmdValue !== '') {
+    jeedom.cmd.displayActionOption(cmdValue, _action.options, function (html) {
+      const optionsContainer = newRow.querySelector('.actionOptions');
+      if (optionsContainer) {
+        optionsContainer.innerHTML = html;
+        executeEmbeddedScripts(optionsContainer);
+        newRow.setJeeValues(_action, '.expressionAttr');
+      }
+    });
+  }
 }
 
 // Add Equipment
 //
 function addEquipment(_equipment, _type) {
-
   if (!isset(_equipment)) {
-    _equipment = {}
+    _equipment = {};
   }
   if (!isset(_equipment.options)) {
-    _equipment.options = {}
+    _equipment.options = {};
   }
 
   if (!isset(_equipment.options.state)) _equipment.options.state = 'Inconnu';
   if (!isset(_equipment.options.calcul)) _equipment.options.calcul = '';
 
-  switch (_equipment.options.state) {
-    case "KO":
-      var icon =
-        '<i class="far fa-thumbs-down"  style="color: red!important;"></i>';
-      break;
-    case "OK":
-      var icon =
-        '<i class="far fa-thumbs-up" style="color: green!important;"></i>';
-      break;
-    default:
-      var icon =
-        '<i class="far fa-question-circle" style="color: blue!important;"></i>';
-  }
-  var labelCalcul = '<label class="col-sm-1 control-label">'+_equipment.options.calcul+'</label>';
-
-  var div = '<div class="' + _type + '">'
+  let div = '<div class="' + _type + '">';
   div += '<div class="form-group">';
-  div += '<label class="col-sm-1 control-label">Equipement</label>';  
+  div += '<label class="col-sm-1 control-label">{{Equipement}}</label>';
   div += '<div class="col-sm-3">';
   div += '<div class="input-group">';
   div += '<span class="input-group-btn">';
@@ -314,62 +322,48 @@ function addEquipment(_equipment, _type) {
   div += '</div>';
   div += '</div>';
   div += '<div class="col-sm-8 equipmentOptions">';
-  div += '<label class="col-sm-2 control-label"> </label>';  
-  div += '<label class="col-sm-1 control-label">Condition</label>';  
-  div += '<input class="col-sm-2 tooltips expressionAttr form-control input-sm" data-l1key="options" data-l2key="condition" placeholder="{{< 3600}}" title="{{Condition}}">' 
-  div += '<label class="col-sm-1 control-label">Statut</label>';  
-  div += labelCalcul;
-  div += icon;
+  div += '<input type="hidden" class="expressionAttr" data-l1key="options" data-l2key="state" />';
+  div += '<input type="hidden" class="expressionAttr" data-l1key="options" data-l2key="calcul" />';
+  div += '<div class="col-sm-2"></div>';
+  div += '<label class="col-sm-1 control-label">{{Condition}}</label>';
+  div += '<div class="col-sm-3">';
+  div += '<input class="tooltips expressionAttr form-control input-sm" data-l1key="options" data-l2key="condition" placeholder="{{< 3600}}" title="{{Condition}}">';
+  div += '</div>';
+  div += '<label class="col-sm-1 control-label">{{Statut}}</label>';
+  div += '<label class="col-sm-2 control-label gardien-calcul-label" style="text-align: left;"></label>';
+  div += '<span class="col-sm-1 control-label gardien-status-icon" style="text-align: left;">' + getStatusIconHtml(_equipment.options.state) + '</span>';
   div += '</div>';
   div += '</div>';
   div += '</div>';
 
-  document.getElementById('div_' + _type).insertAdjacentHTML('beforeend', div);
-  
-  var newRow = document.querySelectorAll('#div_' + _type + ' .' + _type + '').last();
+  const container = document.getElementById('div_' + _type);
+  container.insertAdjacentHTML('beforeend', div);
 
+  const newRow = container.querySelectorAll('.' + _type).last();
   newRow.setJeeValues(_equipment, '.expressionAttr');
 
-  let el = newRow.querySelector(".bt_removeEquipment");
-  el.addEventListener('click', eventRemoveEquipment);
-
-  el = newRow.querySelector(".listEquipment");
-  el.addEventListener('click', eventSelectEquipment); 
-    
+  const calculLabel = newRow.querySelector('.gardien-calcul-label');
+  if (calculLabel) {
+    calculLabel.textContent = String(_equipment.options.calcul);
+  }
 }
 
 // Add Info
 //
 function addInfo(_info, _type) {
-
   if (!isset(_info)) {
-    _info = {}
+    _info = {};
   }
   if (!isset(_info.options)) {
-    _info.options = {}
+    _info.options = {};
   }
 
   if (!isset(_info.options.state)) _info.options.state = 'Inconnu';
   if (!isset(_info.options.calcul)) _info.options.calcul = '';
 
-  switch (_info.options.state) {
-    case "KO":
-      var icon =
-        '<i class="far fa-thumbs-down"  style="color: red!important;"></i>';
-      break;
-    case "OK":
-      var icon =
-        '<i class="far fa-thumbs-up" style="color: green!important;"></i>';
-      break;
-    default:
-      var icon =
-        '<i class="far fa-question-circle" style="color: blue!important;"></i>';
-  }
-  var labelCalcul = '<label class="col-sm-1 control-label">'+_info.options.calcul+'</label>';
-
-  var div = '<div class="' + _type + '">'
+  let div = '<div class="' + _type + '">';
   div += '<div class="form-group">';
-  div += '<label class="col-sm-1 control-label">Info</label>';  
+  div += '<label class="col-sm-1 control-label">{{Info}}</label>';
   div += '<div class="col-sm-3">';
   div += '<div class="input-group">';
   div += '<span class="input-group-btn">';
@@ -382,33 +376,35 @@ function addInfo(_info, _type) {
   div += '</div>';
   div += '</div>';
   div += '<div class="col-sm-8 infoOptions">';
-  div += '<label class="col-sm-2 checkbox-inline"><input type="checkbox" class="expressionAttr" data-l1key="options" data-l2key="collectdate"/>{{Date de collecte}}</label>'
-  div += '<label class="col-sm-1 control-label">Condition</label>';  
-  div += '<input class="col-sm-2 tooltips expressionAttr form-control input-sm" data-l1key="options" data-l2key="condition" placeholder="{{== 1 ou < 3600}}" title="{{Condition}}">' 
-  div += '<label class="col-sm-1 control-label">Statut</label>';  
-  div += labelCalcul;
-  div += icon;
+  div += '<input type="hidden" class="expressionAttr" data-l1key="options" data-l2key="state" />';
+  div += '<input type="hidden" class="expressionAttr" data-l1key="options" data-l2key="calcul" />';
+  div += '<label class="col-sm-2 checkbox-inline"><input type="checkbox" class="expressionAttr" data-l1key="options" data-l2key="collectdate"/>{{Date de collecte}}</label>';
+  div += '<label class="col-sm-1 control-label">{{Condition}}</label>';
+  div += '<div class="col-sm-3">';
+  div += '<input class="tooltips expressionAttr form-control input-sm" data-l1key="options" data-l2key="condition" placeholder="{{== 1 ou < 3600}}" title="{{Condition}}">';
+  div += '</div>';
+  div += '<label class="col-sm-1 control-label">{{Statut}}</label>';
+  div += '<label class="col-sm-2 control-label gardien-calcul-label" style="text-align: left;"></label>';
+  div += '<span class="col-sm-1 control-label gardien-status-icon" style="text-align: left;">' + getStatusIconHtml(_info.options.state) + '</span>';
   div += '</div>';
   div += '</div>';
   div += '</div>';
 
-  document.getElementById('div_' + _type).insertAdjacentHTML('beforeend', div);
-  
-  var newRow = document.querySelectorAll('#div_' + _type + ' .' + _type + '').last();
+  const container = document.getElementById('div_' + _type);
+  container.insertAdjacentHTML('beforeend', div);
 
+  const newRow = container.querySelectorAll('.' + _type).last();
   newRow.setJeeValues(_info, '.expressionAttr');
 
-  let el = newRow.querySelector(".bt_removeInfo");
-  el.addEventListener('click', eventRemoveInfo);
-
-  el = newRow.querySelector(".listCmdInfo");
-  el.addEventListener('click', eventSelectInfo); 
-    
+  const calculLabel = newRow.querySelector('.gardien-calcul-label');
+  if (calculLabel) {
+    calculLabel.textContent = String(_info.options.calcul);
+  }
 }
 
 function saveEqLogic(_eqLogic) {
   if (!isset(_eqLogic.configuration)) {
-      _eqLogic.configuration = {};
+    _eqLogic.configuration = {};
   }
 
   _eqLogic.configuration.actions_ko_conf = document.querySelectorAll('#div_actions_ko .actions_ko').getJeeValues('.expressionAttr');
@@ -421,33 +417,31 @@ function saveEqLogic(_eqLogic) {
 }
 
 function printEqLogic(_eqLogic) {
-
   document.getElementById('div_actions_ko').innerHTML = '';
   document.getElementById('div_actions_ok').innerHTML = '';
   document.getElementById('div_equipements').innerHTML = '';
   document.getElementById('div_commandes').innerHTML = '';
 
   if (isset(_eqLogic.configuration)) {
-    if (isset(_eqLogic.configuration.actions_ko_conf)) {
-      for (var i in _eqLogic.configuration.actions_ko_conf) {
-        addAction(_eqLogic.configuration.actions_ko_conf[i], 'actions_ko');
-      }
+    if (Array.isArray(_eqLogic.configuration.actions_ko_conf)) {
+      _eqLogic.configuration.actions_ko_conf.forEach(function (action) {
+        addAction(action, 'actions_ko');
+      });
     }
-    if (isset(_eqLogic.configuration.actions_ok_conf)) {
-      for (var i in _eqLogic.configuration.actions_ok_conf) {
-          addAction(_eqLogic.configuration.actions_ok_conf[i], 'actions_ok');
-      }
+    if (Array.isArray(_eqLogic.configuration.actions_ok_conf)) {
+      _eqLogic.configuration.actions_ok_conf.forEach(function (action) {
+        addAction(action, 'actions_ok');
+      });
     }
-    if (isset(_eqLogic.configuration.equipements)) {
-      for (var i in _eqLogic.configuration.equipements) {
-        addEquipment(_eqLogic.configuration.equipements[i], 'equipements');
-      }
+    if (Array.isArray(_eqLogic.configuration.equipements)) {
+      _eqLogic.configuration.equipements.forEach(function (equipment) {
+        addEquipment(equipment, 'equipements');
+      });
     }
-    if (isset(_eqLogic.configuration.commandes)) {
-      for (var i in _eqLogic.configuration.commandes) {
-        addInfo(_eqLogic.configuration.commandes[i], 'commandes');
-      }
+    if (Array.isArray(_eqLogic.configuration.commandes)) {
+      _eqLogic.configuration.commandes.forEach(function (commande) {
+        addInfo(commande, 'commandes');
+      });
     }
   }
 }
-
