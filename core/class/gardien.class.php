@@ -94,6 +94,19 @@ class gardien extends eqLogic
             $errorsList->setLogicalId('errorsList');
             $errorsList->save();
         }
+
+        $lastCheckCmd = $this->getCmd(null, 'lastCheck');
+        if (!is_object($lastCheckCmd)) {
+            $lastCheckCmd = new gardienCmd();
+            $lastCheckCmd->setName(__('Dernier contrôle', __FILE__));
+            $lastCheckCmd->setIsVisible(0);
+            $lastCheckCmd->setIsHistorized(0);
+            $lastCheckCmd->setEqLogic_id($this->getId());
+            $lastCheckCmd->setType('info');
+            $lastCheckCmd->setSubType('string');
+            $lastCheckCmd->setLogicalId('lastCheck');
+            $lastCheckCmd->save();
+        }
     }
 
     // Détermine le mode de surveillance d'une commande (rétrocompatible avec l'ancienne case collectdate)
@@ -501,13 +514,14 @@ class gardien extends eqLogic
             $this->save(true);
         }
 
-        if (!is_object($this->getCmd(null, 'errorsList'))) {
+        if (!is_object($this->getCmd(null, 'errorsList')) || !is_object($this->getCmd(null, 'lastCheck'))) {
             $this->ensureCommands();
         }
 
         $this->checkAndUpdateCmd('nErrors', $nErreurs);
         $this->checkAndUpdateCmd('nControls', $nControles);
         $this->checkAndUpdateCmd('errorsList', implode("\n", $koItems));
+        $this->checkAndUpdateCmd('lastCheck', date('Y-m-d H:i:s'));
     }
 
     // Exécution factorisée des actions configurées (KO ou OK)
@@ -595,6 +609,10 @@ class gardien extends eqLogic
             return $replace;
         }
 
+        if (!is_object($this->getCmd(null, 'errorsList')) || !is_object($this->getCmd(null, 'lastCheck'))) {
+            $this->ensureCommands();
+        }
+
         $refreshCmd = $this->getCmd(null, 'refresh');
         $replace['#idRefresh#'] = is_object($refreshCmd) ? $refreshCmd->getId() : '';
 
@@ -638,6 +656,17 @@ class gardien extends eqLogic
         } else {
             $valErrorsList = $this->getKoListFromConfig();
             $replace['#idErrorsList#'] = '';
+        }
+
+        $lastCheckCmd = $this->getCmd(null, 'lastCheck');
+        if (is_object($lastCheckCmd)) {
+            $valLastCheck = (string)$lastCheckCmd->execCmd();
+            if ($valLastCheck !== '') {
+                $lastCheck = $valLastCheck;
+            }
+            $replace['#idLastCheck#'] = $lastCheckCmd->getId();
+        } else {
+            $replace['#idLastCheck#'] = '';
         }
 
         $jsonFlags = JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_INVALID_UTF8_SUBSTITUTE;

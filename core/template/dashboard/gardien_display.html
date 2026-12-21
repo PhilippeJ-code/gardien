@@ -503,6 +503,11 @@
             }
             updateErrorsList({ display_value: #errorsListJson# });
 
+            if ('#idLastCheck#' !== '') {
+                jeedom.cmd.addUpdateFunction('#idLastCheck#', function (_options) {
+                    updateLastCheck(_options.display_value || _options.collectDate);
+                });
+            }
             updateLastCheck(#lastCheckJson#);
         })();
     </script>
