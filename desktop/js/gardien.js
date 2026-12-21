@@ -208,9 +208,13 @@ function resetMonitoringRowState(row) {
       }
     });
 
-    // Réinitialise l'état si l'utilisateur modifie directement le champ cible au clavier
+    // Réinitialise l'état uniquement si l'utilisateur modifie manuellement le champ cible au clavier
+    // (ignore les événements 'change' synthétiques émis par setJeeValues lors du chargement)
     //
     surveillanceTab.addEventListener('change', function (event) {
+      if (!event.isTrusted) {
+        return;
+      }
       const targetInput = event.target.closest(
         '.expressionAttr[data-l1key="eqLogic"], .expressionAttr[data-l1key="cmd"], .expressionAttr[data-l1key="host"]'
       );
