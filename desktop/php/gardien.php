@@ -162,11 +162,22 @@
 
           <fieldset>
             <legend>
-              {{Commandes (On teste la valeur de la commande ou la date de collecte)}}
+              {{Commandes (On teste la valeur, la date de collecte ou la date de valeur)}}
               <a class="btn btn-primary btn-xs pull-right addCommand" data-type="commandes"
                 style="position: relative; top : 5px;"><i class="fas fa-plus-circle"></i> {{Ajouter une commande}}</a>
             </legend>
             <div id="div_commandes"></div>
+          </fieldset>
+
+          <br /><br />
+
+          <fieldset>
+            <legend>
+              {{Pings réseau (On teste la joignabilité IP/hôte et optionnellement la latence en ms)}}
+              <a class="btn btn-primary btn-xs pull-right addPing" data-type="pings"
+                style="position: relative; top : 5px;"><i class="fas fa-plus-circle"></i> {{Ajouter un ping}}</a>
+            </legend>
+            <div id="div_pings"></div>
           </fieldset>
         </form>
       </div>
@@ -178,7 +189,7 @@
           <div class="alert alert-info">
             {{Tags utilisables dans le titre et le message des actions :}}
             <code>#equipment#</code> ({{nom de l'équipement gardien}}),
-            <code>#object#</code> ({{équipement ou commande surveillée}}),
+            <code>#object#</code> ({{équipement, commande ou hôte ping surveillé}}),
             <code>#return#</code> ({{valeur calculée lors de l'anomalie}}).
           </div>
 

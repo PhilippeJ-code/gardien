@@ -37,17 +37,22 @@ function executeEmbeddedScripts(container) {
   });
 }
 
-// Retourne le HTML de l'icône de statut
+// Retourne le HTML de l'icône de statut (avec indicateur orange si en cours de tolérance)
 //
-function getStatusIconHtml(state) {
-  switch (state) {
-    case 'KO':
-      return '<i class="far fa-thumbs-down" style="color: red !important;"></i>';
-    case 'OK':
-      return '<i class="far fa-thumbs-up" style="color: green !important;"></i>';
-    default:
-      return '<i class="far fa-question-circle" style="color: blue !important;"></i>';
+function getStatusIconHtml(state, failcount, tolerance) {
+  const fails = Number(failcount) || 0;
+  const tol = Math.max(1, Number(tolerance) || 1);
+
+  if (state === 'KO') {
+    return '<i class="far fa-thumbs-down" style="color: red !important;" title="KO"></i>';
   }
+  if (fails > 0 && tol > 1) {
+    return '<i class="fas fa-exclamation-circle" style="color: orange !important;" title="' + fails + '/' + tol + '"></i>';
+  }
+  if (state === 'OK') {
+    return '<i class="far fa-thumbs-up" style="color: green !important;" title="OK"></i>';
+  }
+  return '<i class="far fa-question-circle" style="color: blue !important;" title="Inconnu"></i>';
 }
 
 // Réinitialise l'état visuel et caché d'une ligne de surveillance lors d'un changement de cible
@@ -55,13 +60,15 @@ function getStatusIconHtml(state) {
 function resetMonitoringRowState(row) {
   const stateInput = row.querySelector('.expressionAttr[data-l1key="options"][data-l2key="state"]');
   const calculInput = row.querySelector('.expressionAttr[data-l1key="options"][data-l2key="calcul"]');
+  const failCountInput = row.querySelector('.expressionAttr[data-l1key="options"][data-l2key="failcount"]');
   const calculLabel = row.querySelector('.gardien-calcul-label');
   const statusIcon = row.querySelector('.gardien-status-icon');
 
   if (stateInput) stateInput.value = 'Inconnu';
   if (calculInput) calculInput.value = '';
+  if (failCountInput) failCountInput.value = '0';
   if (calculLabel) calculLabel.textContent = '';
-  if (statusIcon) statusIcon.innerHTML = getStatusIconHtml('Inconnu');
+  if (statusIcon) statusIcon.innerHTML = getStatusIconHtml('Inconnu', 0, 1);
 }
 
 // Délégation d'événements pour les onglets Actions et Surveillance
@@ -180,13 +187,33 @@ function resetMonitoringRowState(row) {
             markGardienModified();
           }
         });
+        return;
+      }
+
+      const addPingBtn = event.target.closest('.addPing');
+      if (addPingBtn) {
+        addPing({}, addPingBtn.getAttribute('data-type'));
+        markGardienModified();
+        return;
+      }
+
+      const removePingBtn = event.target.closest('.bt_removePing');
+      if (removePingBtn) {
+        const type = removePingBtn.getAttribute('data-type');
+        const row = removePingBtn.closest('.' + type);
+        if (row) {
+          row.remove();
+          markGardienModified();
+        }
       }
     });
 
     // Réinitialise l'état si l'utilisateur modifie directement le champ cible au clavier
     //
     surveillanceTab.addEventListener('change', function (event) {
-      const targetInput = event.target.closest('.expressionAttr[data-l1key="eqLogic"], .expressionAttr[data-l1key="cmd"]');
+      const targetInput = event.target.closest(
+        '.expressionAttr[data-l1key="eqLogic"], .expressionAttr[data-l1key="cmd"], .expressionAttr[data-l1key="host"]'
+      );
       if (targetInput) {
         const type = targetInput.getAttribute('data-type');
         const row = type ? targetInput.closest('.' + type) : null;
@@ -346,32 +373,37 @@ function addEquipment(_equipment, _type) {
 
   if (!isset(_equipment.options.state)) _equipment.options.state = 'Inconnu';
   if (!isset(_equipment.options.calcul)) _equipment.options.calcul = '';
+  if (!isset(_equipment.options.tolerance) || _equipment.options.tolerance === '') _equipment.options.tolerance = 1;
+  if (!isset(_equipment.options.failcount)) _equipment.options.failcount = 0;
 
   let div = '<div class="' + _type + '">';
   div += '<div class="form-group">';
-  div += '<label class="col-sm-1 control-label">{{Equipement}}</label>';
   div += '<div class="col-sm-3">';
   div += '<div class="input-group">';
   div += '<span class="input-group-btn">';
   div += '<a class="btn btn-default bt_removeEquipment roundedLeft" data-type="' + _type + '"><i class="fas fa-minus-circle"></i></a>';
   div += '</span>';
-  div += '<input class="expressionAttr form-control" data-l1key="eqLogic" data-type="' + _type + '" />';
+  div += '<input class="expressionAttr form-control" data-l1key="eqLogic" data-type="' + _type + '" placeholder="{{Equipement}}" />';
   div += '<span class="input-group-btn">';
   div += '<a class="btn btn-default listEquipment roundedRight" data-type="' + _type + '"><i class="fas fa-list-alt"></i></a>';
   div += '</span>';
   div += '</div>';
   div += '</div>';
-  div += '<div class="col-sm-8 equipmentOptions">';
+  div += '<div class="col-sm-9 equipmentOptions">';
   div += '<input type="hidden" class="expressionAttr" data-l1key="options" data-l2key="state" />';
   div += '<input type="hidden" class="expressionAttr" data-l1key="options" data-l2key="calcul" />';
-  div += '<div class="col-sm-2"></div>';
+  div += '<input type="hidden" class="expressionAttr" data-l1key="options" data-l2key="failcount" />';
   div += '<label class="col-sm-1 control-label">{{Condition}}</label>';
   div += '<div class="col-sm-3">';
-  div += '<input class="tooltips expressionAttr form-control input-sm" data-l1key="options" data-l2key="condition" placeholder="{{< 3600}}" title="{{Condition}}">';
+  div += '<input class="tooltips expressionAttr form-control input-sm" data-l1key="options" data-l2key="condition" placeholder="{{< 3600}}" title="{{Condition sur le délai en secondes}}">';
+  div += '</div>';
+  div += '<label class="col-sm-2 control-label">{{Tolérance}}</label>';
+  div += '<div class="col-sm-2">';
+  div += '<input type="number" min="1" max="99" class="tooltips expressionAttr form-control input-sm" data-l1key="options" data-l2key="tolerance" placeholder="1" title="{{Echecs consécutifs avant KO}}">';
   div += '</div>';
   div += '<label class="col-sm-1 control-label">{{Statut}}</label>';
   div += '<label class="col-sm-2 control-label gardien-calcul-label" style="text-align: left;"></label>';
-  div += '<span class="col-sm-1 control-label gardien-status-icon" style="text-align: left;">' + getStatusIconHtml(_equipment.options.state) + '</span>';
+  div += '<span class="col-sm-1 control-label gardien-status-icon" style="text-align: left;">' + getStatusIconHtml(_equipment.options.state, _equipment.options.failcount, _equipment.options.tolerance) + '</span>';
   div += '</div>';
   div += '</div>';
   div += '</div>';
@@ -388,7 +420,7 @@ function addEquipment(_equipment, _type) {
   }
 }
 
-// Add Info
+// Add Info (Valeur, Date de collecte ou Date de valeur)
 //
 function addInfo(_info, _type) {
   if (!isset(_info)) {
@@ -400,32 +432,45 @@ function addInfo(_info, _type) {
 
   if (!isset(_info.options.state)) _info.options.state = 'Inconnu';
   if (!isset(_info.options.calcul)) _info.options.calcul = '';
+  if (!isset(_info.options.tolerance) || _info.options.tolerance === '') _info.options.tolerance = 1;
+  if (!isset(_info.options.failcount)) _info.options.failcount = 0;
+  if (!isset(_info.options.mode) || _info.options.mode === '') {
+    _info.options.mode = (_info.options.collectdate == 1) ? 'collectdate' : 'value';
+  }
 
   let div = '<div class="' + _type + '">';
   div += '<div class="form-group">';
-  div += '<label class="col-sm-1 control-label">{{Info}}</label>';
   div += '<div class="col-sm-3">';
   div += '<div class="input-group">';
   div += '<span class="input-group-btn">';
   div += '<a class="btn btn-default bt_removeInfo roundedLeft" data-type="' + _type + '"><i class="fas fa-minus-circle"></i></a>';
   div += '</span>';
-  div += '<input class="expressionAttr form-control" data-l1key="cmd" data-type="' + _type + '" />';
+  div += '<input class="expressionAttr form-control" data-l1key="cmd" data-type="' + _type + '" placeholder="{{Commande info}}" />';
   div += '<span class="input-group-btn">';
   div += '<a class="btn btn-default listCmdInfo roundedRight" data-type="' + _type + '"><i class="fas fa-list-alt"></i></a>';
   div += '</span>';
   div += '</div>';
   div += '</div>';
-  div += '<div class="col-sm-8 infoOptions">';
+  div += '<div class="col-sm-9 infoOptions">';
   div += '<input type="hidden" class="expressionAttr" data-l1key="options" data-l2key="state" />';
   div += '<input type="hidden" class="expressionAttr" data-l1key="options" data-l2key="calcul" />';
-  div += '<label class="col-sm-2 checkbox-inline"><input type="checkbox" class="expressionAttr" data-l1key="options" data-l2key="collectdate"/>{{Date de collecte}}</label>';
-  div += '<label class="col-sm-1 control-label">{{Condition}}</label>';
+  div += '<input type="hidden" class="expressionAttr" data-l1key="options" data-l2key="failcount" />';
+  div += '<div class="col-sm-2">';
+  div += '<select class="tooltips expressionAttr form-control input-sm" data-l1key="options" data-l2key="mode" title="{{Type de contrôle}}">';
+  div += '<option value="value">{{Valeur}}</option>';
+  div += '<option value="collectdate">{{Date de collecte}}</option>';
+  div += '<option value="valuedate">{{Date de valeur}}</option>';
+  div += '</select>';
+  div += '</div>';
   div += '<div class="col-sm-3">';
   div += '<input class="tooltips expressionAttr form-control input-sm" data-l1key="options" data-l2key="condition" placeholder="{{== 1 ou < 3600}}" title="{{Condition}}">';
   div += '</div>';
-  div += '<label class="col-sm-1 control-label">{{Statut}}</label>';
+  div += '<label class="col-sm-2 control-label">{{Tolérance}}</label>';
+  div += '<div class="col-sm-2">';
+  div += '<input type="number" min="1" max="99" class="tooltips expressionAttr form-control input-sm" data-l1key="options" data-l2key="tolerance" placeholder="1" title="{{Echecs consécutifs avant KO}}">';
+  div += '</div>';
   div += '<label class="col-sm-2 control-label gardien-calcul-label" style="text-align: left;"></label>';
-  div += '<span class="col-sm-1 control-label gardien-status-icon" style="text-align: left;">' + getStatusIconHtml(_info.options.state) + '</span>';
+  div += '<span class="col-sm-1 control-label gardien-status-icon" style="text-align: left;">' + getStatusIconHtml(_info.options.state, _info.options.failcount, _info.options.tolerance) + '</span>';
   div += '</div>';
   div += '</div>';
   div += '</div>';
@@ -442,6 +487,69 @@ function addInfo(_info, _type) {
   }
 }
 
+// Add Ping (IP / hôte, timeout, condition latence optionnelle, tolérance)
+//
+function addPing(_ping, _type) {
+  if (!isset(_ping)) {
+    _ping = {};
+  }
+  if (!isset(_ping.options)) {
+    _ping.options = {};
+  }
+
+  if (!isset(_ping.options.state)) _ping.options.state = 'Inconnu';
+  if (!isset(_ping.options.calcul)) _ping.options.calcul = '';
+  if (!isset(_ping.options.timeout) || _ping.options.timeout === '') _ping.options.timeout = 2;
+  if (!isset(_ping.options.tolerance) || _ping.options.tolerance === '') _ping.options.tolerance = 1;
+  if (!isset(_ping.options.failcount)) _ping.options.failcount = 0;
+
+  let div = '<div class="' + _type + '">';
+  div += '<div class="form-group">';
+  div += '<div class="col-sm-2">';
+  div += '<div class="input-group">';
+  div += '<span class="input-group-btn">';
+  div += '<a class="btn btn-default bt_removePing roundedLeft" data-type="' + _type + '"><i class="fas fa-minus-circle"></i></a>';
+  div += '</span>';
+  div += '<input class="expressionAttr form-control input-sm" data-l1key="name" data-type="' + _type + '" placeholder="{{Nom (optionnel)}}" />';
+  div += '</div>';
+  div += '</div>';
+  div += '<div class="col-sm-2">';
+  div += '<input class="tooltips expressionAttr form-control input-sm" data-l1key="host" data-type="' + _type + '" placeholder="{{IP ou hôte}}" title="{{Adresse IP ou nom de domaine}}" />';
+  div += '</div>';
+  div += '<div class="col-sm-8 pingOptions">';
+  div += '<input type="hidden" class="expressionAttr" data-l1key="options" data-l2key="state" />';
+  div += '<input type="hidden" class="expressionAttr" data-l1key="options" data-l2key="calcul" />';
+  div += '<input type="hidden" class="expressionAttr" data-l1key="options" data-l2key="failcount" />';
+  div += '<label class="col-sm-2 control-label">{{Timeout (s)}}</label>';
+  div += '<div class="col-sm-1">';
+  div += '<input type="number" min="1" max="10" class="tooltips expressionAttr form-control input-sm" data-l1key="options" data-l2key="timeout" placeholder="2" title="{{Timeout en secondes (1 à 10)}}">';
+  div += '</div>';
+  div += '<div class="col-sm-3">';
+  div += '<input class="tooltips expressionAttr form-control input-sm" data-l1key="options" data-l2key="condition" placeholder="{{< 100 (ms, opt.)}}" title="{{Condition optionnelle sur la latence en ms}}">';
+  div += '</div>';
+  div += '<label class="col-sm-1 control-label">{{Tol.}}</label>';
+  div += '<div class="col-sm-2">';
+  div += '<input type="number" min="1" max="99" class="tooltips expressionAttr form-control input-sm" data-l1key="options" data-l2key="tolerance" placeholder="1" title="{{Echecs consécutifs avant KO}}">';
+  div += '</div>';
+  div += '<label class="col-sm-2 control-label gardien-calcul-label" style="text-align: left;"></label>';
+  div += '<span class="col-sm-1 control-label gardien-status-icon" style="text-align: left;">' + getStatusIconHtml(_ping.options.state, _ping.options.failcount, _ping.options.tolerance) + '</span>';
+  div += '</div>';
+  div += '</div>';
+  div += '</div>';
+
+  const container = document.getElementById('div_' + _type);
+  container.insertAdjacentHTML('beforeend', div);
+
+  const newRow = container.querySelectorAll('.' + _type).last();
+  newRow.setJeeValues(_ping, '.expressionAttr');
+
+  const calculLabel = newRow.querySelector('.gardien-calcul-label');
+  if (calculLabel) {
+    const val = String(_ping.options.calcul);
+    calculLabel.textContent = (val !== '' && !isNaN(Number(val))) ? (val + ' ms') : val;
+  }
+}
+
 function saveEqLogic(_eqLogic) {
   if (!isset(_eqLogic.configuration)) {
     _eqLogic.configuration = {};
@@ -452,6 +560,7 @@ function saveEqLogic(_eqLogic) {
 
   _eqLogic.configuration.equipements = document.querySelectorAll('#div_equipements .equipements').getJeeValues('.expressionAttr');
   _eqLogic.configuration.commandes = document.querySelectorAll('#div_commandes .commandes').getJeeValues('.expressionAttr');
+  _eqLogic.configuration.pings = document.querySelectorAll('#div_pings .pings').getJeeValues('.expressionAttr');
 
   return _eqLogic;
 }
@@ -461,6 +570,7 @@ function printEqLogic(_eqLogic) {
   document.getElementById('div_actions_ok').innerHTML = '';
   document.getElementById('div_equipements').innerHTML = '';
   document.getElementById('div_commandes').innerHTML = '';
+  document.getElementById('div_pings').innerHTML = '';
 
   if (isset(_eqLogic.configuration)) {
     if (Array.isArray(_eqLogic.configuration.actions_ko_conf)) {
@@ -481,6 +591,11 @@ function printEqLogic(_eqLogic) {
     if (Array.isArray(_eqLogic.configuration.commandes)) {
       _eqLogic.configuration.commandes.forEach(function (commande) {
         addInfo(commande, 'commandes');
+      });
+    }
+    if (Array.isArray(_eqLogic.configuration.pings)) {
+      _eqLogic.configuration.pings.forEach(function (ping) {
+        addPing(ping, 'pings');
       });
     }
   }

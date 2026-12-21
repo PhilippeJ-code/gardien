@@ -96,16 +96,76 @@ class gardien extends eqLogic
         }
     }
 
+    // Détermine le mode de surveillance d'une commande (rétrocompatible avec l'ancienne case collectdate)
+    //
+    private function getCommandMode(array $options)
+    {
+        $mode = $options['mode'] ?? '';
+        if ($mode === 'collectdate' || $mode === 'valuedate' || $mode === 'value') {
+            return $mode;
+        }
+        if (!empty($options['collectdate']) && $options['collectdate'] == 1) {
+            return 'collectdate';
+        }
+        return 'value';
+    }
+
     // Formate une entrée pour la liste des éléments en erreur
     //
-    private function formatKoEntry($humanTarget, $calcul, $isDuration = false)
+    private function formatKoEntry($humanTarget, $calcul, $unit = '')
     {
         $label = str_replace('#', '', (string)$humanTarget);
         if ($calcul === '' || $calcul === null) {
             return $label;
         }
-        $suffix = ($isDuration && is_numeric($calcul)) ? ' s' : '';
+        $suffix = ($unit !== '' && is_numeric($calcul)) ? ' ' . $unit : '';
         return $label . ' (' . $calcul . $suffix . ')';
+    }
+
+    // Valide une adresse IP ou un nom d'hôte avant exécution du ping
+    //
+    private function isValidPingHost($host)
+    {
+        if (!is_string($host) || $host === '' || strlen($host) > 253) {
+            return false;
+        }
+        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+            return true;
+        }
+        return filter_var($host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false;
+    }
+
+    // Exécute un ping ICMP sécurisé et retourne [reachable => bool, latency => float|null]
+    //
+    private function executePing($host, $timeout = 2)
+    {
+        $timeout = max(1, min(10, (int)$timeout));
+        $escapedHost = escapeshellarg($host);
+        $isIpv6 = filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false;
+
+        if (PHP_OS_FAMILY === 'Windows') {
+            $flag = $isIpv6 ? '-6 ' : '-4 ';
+            $cmdLine = 'ping ' . $flag . '-n 1 -w ' . ($timeout * 1000) . ' ' . $escapedHost . ' 2>&1';
+        } else {
+            $flag = $isIpv6 ? '-6 ' : '';
+            $cmdLine = 'ping ' . $flag . '-c 1 -W ' . $timeout . ' ' . $escapedHost . ' 2>&1';
+        }
+
+        $output = array();
+        $exitCode = 1;
+        exec($cmdLine, $output, $exitCode);
+
+        if ($exitCode !== 0) {
+            return array('reachable' => false, 'latency' => null);
+        }
+
+        $rawOutput = implode("\n", $output);
+        $latency = null;
+        if (preg_match('/(?:time|temps)[=<]\s*([0-9]+(?:[.,][0-9]+)?)\s*ms/i', $rawOutput, $matches)) {
+            $latency = round((float)str_replace(',', '.', $matches[1]), 1);
+        }
+
+        return array('reachable' => true, 'latency' => $latency);
     }
 
     // Construit la liste des éléments en erreur depuis la configuration mémorisée (fallback)
@@ -127,7 +187,7 @@ class gardien extends eqLogic
                 }
                 $eqLogic = eqLogic::byId(str_replace(array('eqLogic', '#'), '', $rawEqLogic));
                 $label = is_object($eqLogic) ? $eqLogic->getHumanName() : $rawEqLogic;
-                $koItems[] = $this->formatKoEntry($label, $options['calcul'] ?? '', true);
+                $koItems[] = $this->formatKoEntry($label, $options['calcul'] ?? '', 's');
             }
         }
 
@@ -144,8 +204,26 @@ class gardien extends eqLogic
                 }
                 $cmd = cmd::byId(str_replace('#', '', $rawCmd));
                 $label = is_object($cmd) ? $cmd->getHumanName() : $rawCmd;
-                $isCollectDate = !empty($options['collectdate']) && $options['collectdate'] == 1;
-                $koItems[] = $this->formatKoEntry($label, $options['calcul'] ?? '', $isCollectDate);
+                $mode = $this->getCommandMode($options);
+                $unit = ($mode === 'collectdate' || $mode === 'valuedate') ? 's' : '';
+                $koItems[] = $this->formatKoEntry($label, $options['calcul'] ?? '', $unit);
+            }
+        }
+
+        $pings = $this->getConfiguration('pings');
+        if (is_array($pings)) {
+            foreach ($pings as $item) {
+                $options = (isset($item['options']) && is_array($item['options'])) ? $item['options'] : array();
+                if (($options['state'] ?? '') !== 'KO') {
+                    continue;
+                }
+                $host = trim((string)($item['host'] ?? ''));
+                if ($host === '') {
+                    continue;
+                }
+                $name = trim((string)($item['name'] ?? ''));
+                $label = ($name !== '') ? $name : $host;
+                $koItems[] = $this->formatKoEntry($label, $options['calcul'] ?? '', 'ms');
             }
         }
 
@@ -181,23 +259,63 @@ class gardien extends eqLogic
         return $result;
     }
 
-    // Met à jour le statut/calcul d'un contrôle et déclenche les actions lors d'un changement d'état
+    // Met à jour statut, calcul et compteur de tolérance puis déclenche les actions si changement d'état effectif.
+    // Retourne l'état effectif ('OK', 'KO' ou 'Inconnu').
     //
-    private function applyControlResult(array &$itemOptions, $state, $calcul, $humanTarget, &$bSave)
+    private function applyControlResult(array &$itemOptions, $rawIsOk, $calcul, $humanTarget, &$bSave)
     {
+        $tolerance = max(1, (int)($itemOptions['tolerance'] ?? 1));
         $oldState = $itemOptions['state'] ?? 'Inconnu';
+        $oldFailCount = max(0, (int)($itemOptions['failcount'] ?? 0));
         $oldReturn = $itemOptions['calcul'] ?? '';
+
         $itemOptions['calcul'] = $calcul;
 
-        if ($oldState !== $state) {
-            if ($state === 'KO') {
-                $this->actionsKO($humanTarget, $calcul);
-            } elseif ($oldState === 'KO') {
-                $this->actionsOk($humanTarget, $oldReturn);
+        if ($rawIsOk) {
+            if ($oldFailCount !== 0) {
+                $bSave = true;
             }
-            $itemOptions['state'] = $state;
-            $bSave = true;
+            $itemOptions['failcount'] = 0;
+
+            if ($oldState !== 'OK') {
+                if ($oldState === 'KO') {
+                    $this->actionsOk($humanTarget, $oldReturn);
+                }
+                $itemOptions['state'] = 'OK';
+                $bSave = true;
+            }
+            return 'OK';
         }
+
+        // Echec du contrôle courant : prise en compte de la tolérance
+        //
+        $newFailCount = $oldFailCount + 1;
+
+        if ($oldState === 'KO' || $newFailCount >= $tolerance) {
+            $cappedCount = max($oldFailCount, $tolerance);
+            if ($oldFailCount !== $cappedCount) {
+                $itemOptions['failcount'] = $cappedCount;
+                $bSave = true;
+            }
+            if ($oldState !== 'KO') {
+                $this->actionsKO($humanTarget, $calcul);
+                $itemOptions['state'] = 'KO';
+                $bSave = true;
+            }
+            return 'KO';
+        }
+
+        // Echec dans la plage de tolérance : on mémorise le compteur sans passer en KO
+        //
+        $itemOptions['failcount'] = $newFailCount;
+        $bSave = true;
+        log::add(
+            'gardien',
+            'info',
+            $this->getHumanName() . __(' : Echec toléré (', __FILE__) . $newFailCount . '/' . $tolerance . __(') pour ', __FILE__) . $humanTarget
+        );
+
+        return $oldState;
     }
 
     // Fonction de gardiennage
@@ -209,7 +327,7 @@ class gardien extends eqLogic
         $nControles = 0;
         $koItems = array();
 
-        // Equipements
+        // 1. Equipements (lastCommunication)
         //
         $equipements = $this->getConfiguration('equipements');
         if (is_array($equipements)) {
@@ -246,28 +364,23 @@ class gardien extends eqLogic
                 if ($lastCommTs === false) {
                     log::add('gardien', 'warning', $this->getHumanName() . __(' : Aucune date de dernière communication pour ', __FILE__) . $humanEqLogic);
                     $calcul = 'N/A';
-                    $state = 'KO';
-                    $nErreurs++;
+                    $rawIsOk = false;
                 } else {
                     $calcul = time() - $lastCommTs;
-                    $isOk = $this->evaluateCondition($calcul, $condition, $humanEqLogic, false);
-                    $state = $isOk ? 'OK' : 'KO';
-                    if ($state === 'KO') {
-                        $nErreurs++;
-                    }
-                }
-
-                if ($state === 'KO') {
-                    $koItems[] = $this->formatKoEntry($humanEqLogic, $calcul, true);
+                    $rawIsOk = $this->evaluateCondition($calcul, $condition, $humanEqLogic, false);
                 }
 
                 $equipements[$i]['options'] = $options;
-                $this->applyControlResult($equipements[$i]['options'], $state, $calcul, $humanEqLogic, $bSave);
+                $effectiveState = $this->applyControlResult($equipements[$i]['options'], $rawIsOk, $calcul, $humanEqLogic, $bSave);
+                if ($effectiveState === 'KO') {
+                    $nErreurs++;
+                    $koItems[] = $this->formatKoEntry($humanEqLogic, $calcul, 's');
+                }
             }
             $this->setConfiguration('equipements', $equipements);
         }
 
-        // Commandes
+        // 2. Commandes (valeur, collectDate ou valueDate)
         //
         $commandes = $this->getConfiguration('commandes');
         if (is_array($commandes)) {
@@ -299,24 +412,24 @@ class gardien extends eqLogic
 
                 $nControles++;
 
-                $isCollectDate = !empty($options['collectdate']) && $options['collectdate'] == 1;
+                $mode = $this->getCommandMode($options);
+                $unit = '';
 
-                if ($isCollectDate) {
-                    $collectDate = $cmd->getCollectDate();
-                    $collectTs = ($collectDate !== '' && $collectDate !== null) ? strtotime($collectDate) : false;
+                if ($mode === 'collectdate' || $mode === 'valuedate') {
+                    $unit = 's';
+                    $dateStr = ($mode === 'valuedate') ? $cmd->getValueDate() : $cmd->getCollectDate();
+                    $dateTs = ($dateStr !== '' && $dateStr !== null) ? strtotime($dateStr) : false;
 
-                    if ($collectTs === false) {
-                        log::add('gardien', 'warning', $this->getHumanName() . __(' : Aucune date de collecte pour ', __FILE__) . $humanCmd);
+                    if ($dateTs === false) {
+                        $msg = ($mode === 'valuedate')
+                            ? __(' : Aucune date de valeur pour ', __FILE__)
+                            : __(' : Aucune date de collecte pour ', __FILE__);
+                        log::add('gardien', 'warning', $this->getHumanName() . $msg . $humanCmd);
                         $calcul = 'N/A';
-                        $state = 'KO';
-                        $nErreurs++;
+                        $rawIsOk = false;
                     } else {
-                        $calcul = time() - $collectTs;
-                        $isOk = $this->evaluateCondition($calcul, $condition, $humanCmd, false);
-                        $state = $isOk ? 'OK' : 'KO';
-                        if ($state === 'KO') {
-                            $nErreurs++;
-                        }
+                        $calcul = time() - $dateTs;
+                        $rawIsOk = $this->evaluateCondition($calcul, $condition, $humanCmd, false);
                     }
                 } else {
                     $calcul = $cmd->execCmd();
@@ -324,21 +437,64 @@ class gardien extends eqLogic
                         $calcul = $calcul ? 1 : 0;
                     }
                     $isString = ($cmd->getSubType() === 'string');
-                    $isOk = $this->evaluateCondition($calcul, $condition, $humanCmd, $isString);
-                    $state = $isOk ? 'OK' : 'KO';
-                    if ($state === 'KO') {
-                        $nErreurs++;
-                    }
-                }
-
-                if ($state === 'KO') {
-                    $koItems[] = $this->formatKoEntry($humanCmd, $calcul, $isCollectDate);
+                    $rawIsOk = $this->evaluateCondition($calcul, $condition, $humanCmd, $isString);
                 }
 
                 $commandes[$i]['options'] = $options;
-                $this->applyControlResult($commandes[$i]['options'], $state, $calcul, $humanCmd, $bSave);
+                $effectiveState = $this->applyControlResult($commandes[$i]['options'], $rawIsOk, $calcul, $humanCmd, $bSave);
+                if ($effectiveState === 'KO') {
+                    $nErreurs++;
+                    $koItems[] = $this->formatKoEntry($humanCmd, $calcul, $unit);
+                }
             }
             $this->setConfiguration('commandes', $commandes);
+        }
+
+        // 3. Pings réseau (IP / nom d'hôte, latence optionnelle)
+        //
+        $pings = $this->getConfiguration('pings');
+        if (is_array($pings)) {
+            foreach ($pings as $i => $item) {
+                $host = trim((string)($item['host'] ?? ''));
+                if ($host === '') {
+                    continue;
+                }
+
+                $name = trim((string)($item['name'] ?? ''));
+                $label = ($name !== '') ? $name : $host;
+
+                if (!$this->isValidPingHost($host)) {
+                    log::add('gardien', 'error', $this->getHumanName() . __(' : Hôte ping invalide ignoré : ', __FILE__) . $host);
+                    continue;
+                }
+
+                $options = (isset($item['options']) && is_array($item['options'])) ? $item['options'] : array();
+                $timeout = max(1, min(10, (int)($options['timeout'] ?? 2)));
+                $condition = trim((string)($options['condition'] ?? ''));
+
+                $nControles++;
+
+                $pingResult = $this->executePing($host, $timeout);
+                if (!$pingResult['reachable']) {
+                    $calcul = 'Timeout';
+                    $rawIsOk = false;
+                } else {
+                    $calcul = ($pingResult['latency'] !== null) ? $pingResult['latency'] : 0;
+                    if ($condition !== '') {
+                        $rawIsOk = $this->evaluateCondition($calcul, $condition, $label, false);
+                    } else {
+                        $rawIsOk = true;
+                    }
+                }
+
+                $pings[$i]['options'] = $options;
+                $effectiveState = $this->applyControlResult($pings[$i]['options'], $rawIsOk, $calcul, $label, $bSave);
+                if ($effectiveState === 'KO') {
+                    $nErreurs++;
+                    $koItems[] = $this->formatKoEntry($label, $calcul, 'ms');
+                }
+            }
+            $this->setConfiguration('pings', $pings);
         }
 
         if ($bSave || $bForceSave) {
